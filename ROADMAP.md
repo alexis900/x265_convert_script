@@ -25,7 +25,7 @@
 
 - Script accepts multiple files and folders
 - Script ignores invalid files and shows a warning
-- `--dry-run` option does not perform conversion but shows the plan
+- `--dry-run` option (planned) does not perform conversion but shows the plan
 - `--help` and `--verbose` options work correctly
 - Documentation updated
 
@@ -37,12 +37,12 @@
 **Tasks**
 
 - Add detailed error handling in `convert_x265` and auxiliary functions (capture ffmpeg failures, permissions, etc.)
-- Add automatic backups before overwriting with `backup.sh`
+- Add automatic backups before overwriting with `backup.rs`
 - Implement automatic restoration on errors
 - Support SIGINT (Ctrl+C) interrupts, cleaning processes and temporary files
 - Validate environment and dependencies (`ffmpeg`, `ffprobe`) with `check_x265`
-- Add configurable logging in `logging.sh` with levels (INFO, WARN, ERROR, DEBUG)
-- Validate permissions and disk space before operations (`file_utils.sh`)
+- Add configurable logging in `logging.rs` with levels (INFO, WARN, ERROR, DEBUG)
+- Validate permissions and disk space before operations (`files.rs`)
 
 **Checkpoints**
 
@@ -60,11 +60,11 @@
 **Tasks**
 
 - Implement parallel processing controlling number of threads (`--parallel <n>`)
-- Use `media_utils.sh` to extract metadata with `ffprobe` (codec, bitrate, resolution)
+- Use `ffmpeg.rs` to extract metadata with `ffprobe` (codec, bitrate, resolution)
 - Dynamically adjust CRF and preset parameters based on metadata and profile
 - Add predefined presets (ultrafast, medium, slow) and allow custom presets
-- Improve `import_files.sh` for filters by extension, size, and dates
-- Add log rotation in `logging.sh` to avoid large files
+- Improve `files.rs` for filters by extension, size, and dates
+- Add log rotation in `logging.rs` to avoid large files
 - Implement CPU usage control to avoid saturation
 
 **Checkpoints**
@@ -83,9 +83,9 @@
 **Tasks**
 
 - Modularize code: well-separated functions and organized auxiliary scripts
-- Create automated tests for key functions (bash unit tests or BATS)
-- Improve MIME functions and path handling in `file_utils.sh`
-- Integrate semantic version control (`version` + `check_update.sh`)
+- Create automated tests for key functions (Rust unit and integration tests)
+- Improve MIME functions and path handling in `files.rs`
+- Integrate semantic version control (`version` + `update.rs`)
 - Add configuration file for default parameters (`x265_convert.conf`)
 
 **Checkpoints**
@@ -106,7 +106,7 @@
 - Add FAQ with common problems and solutions
 - Document all functions, variables, and scripts
 - Create quick start guide for interested developers
-- Add usage examples in shell scripts
+- Add usage examples in documentation
 
 **Checkpoints**
 

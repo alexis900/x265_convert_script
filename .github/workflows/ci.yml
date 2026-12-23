@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main, '24-refactor-argument-parsing' ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
   build:
@@ -12,19 +12,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y shellcheck dpkg-dev
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
-      - name: Run syntax checks
-        run: make syntax
+      - name: Install ffmpeg
+        run: sudo apt-get update -y && sudo apt-get install -y ffmpeg
 
-      - name: Run lint (shellcheck)
-        run: make lint
+      - name: Format check
+        run: cargo fmt --all -- --check
 
-      - name: Run tests
-        run: make test
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --all-targets
 
   package:
     if: github.ref == 'refs/heads/main'
@@ -32,7 +35,21 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
-      - name: Install packaging deps
-        run: sudo apt-get update -y && sudo apt-get install -y dpkg-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install packaging and ffmpeg deps
+        run: sudo apt-get update -y && sudo apt-get install -y dpkg-dev ffmpeg
+
+      - name: Build release binaries
+        run: cargo build --release
+
       - name: Build deb package
-        run: make package
+        run: cargo run --release --bin package_deb
+
+      - name: Upload deb package
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-package
+          path: target/deb/*.deb

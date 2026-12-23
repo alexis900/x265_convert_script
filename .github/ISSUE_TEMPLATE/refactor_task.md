@@ -7,7 +7,7 @@ assignees: ''
 
 ---
 
-**Creation date:** YYYY-MM-DD  
+**Creation date:** YYYY-MM-DD
 **Author:** @{{ github.actor }}
 **Status:** ☐ Open ☐ In progress ☐ In review ☐ Closed
 
@@ -21,10 +21,10 @@ What part of the code needs to be refactored and why?
 
 ### 🎯 Motivation
 
-- Improve readability and maintainability  
-- Prepare for new features  
-- Eliminate code duplication  
-- Address code smells or legacy patterns  
+- Improve readability and maintainability
+- Prepare for new features
+- Eliminate code duplication
+- Address code smells or legacy patterns
 
 ---
 

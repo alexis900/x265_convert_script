@@ -7,7 +7,7 @@ convert_x265 \- Convert video files to H265 (HEVC) format or change their contai
 [OPTIONS]
 
 .SH DESCRIPTION
-This script processes video files, converting them to H265 (HEVC) format or changing their container. It supports batch processing of files in a directory and includes options for logging, codec selection, and quality verification.
+This tool processes video files, converting them to H265 (HEVC) format or changing their container. It supports batch processing of files in a directory and includes options for logging, codec selection, and quality verification.
 
 .SH OPTIONS
 .TP
@@ -17,11 +17,8 @@ Display this help message and exit.
 .B --version, -v
 Display the version information and check for updates.
 .TP
-.B --dir PATH, -d PATH
-Specify the directory to process. Overrides the default directory specified in preferences.conf.
-.TP
-.B --file PATH, -f PATH
-Specify a single file to process.
+.B --input PATH, -i PATH
+Specify a file or directory to process. A directory overrides the default directory specified in preferences.conf.
 .TP
 .B --codec PATH, -c PATH
 Detect and display the codec used in the specified file.
@@ -29,8 +26,23 @@ Detect and display the codec used in the specified file.
 .B --log-level LEVEL
 Set the log level for the script. Valid levels are DEBUG, INFO, WARNING, and ERROR.
 .TP
+.B --estimate-size PATH
+Estimate the resulting file size after H265 conversion.
+.TP
 .B --check-xattr PATH
-Check for the presence of extended file attributes (xattr) on input files before processing. This option ensures that any relevant metadata stored as extended attributes is considered during the conversion process.
+Exit successfully when the user.larger extended attribute is present on the file.
+.TP
+.B --clear-xattr-larger PATH
+Remove the user.larger extended attribute from the file.
+.TP
+.B --clear-xattr-skip PATH
+Remove the user.skip extended attribute from the file.
+.TP
+.B --list-profiles
+List the available encoding profiles.
+.TP
+.B --profile NAME
+Load an encoding profile.
 .TP
 .B --cleanup-temp-files
 This option cleans up temporary files created during processing and exits immediately.
@@ -38,29 +50,29 @@ This option cleans up temporary files created during processing and exits immedi
 .SH EXAMPLES
 .TP
 Convert all files in a directory:
-.B convert_x265 --dir /path/to/videos
+.B convert_x265 --input /path/to/videos
 .TP
 Convert a single file:
-.B convert_x265 --file /path/to/video.mp4
+.B convert_x265 --input /path/to/video.mp4
 .TP
 Specify a custom codec:
-.B convert_x265 --file /path/to/video.mp4 --codec libx264
+.B convert_x265 --input /path/to/video.mp4 --codec libx264
 .TP
 Set the log level to DEBUG:
 .B convert_x265 --log-level DEBUG
 
 .SH FILES
 .TP
-.B /usr/local/share/x265_convert_script/preferences.conf
-Configuration file containing default settings for the script.
+.B /usr/local/share/x265_convert_script/src/config/preferences.conf
+Configuration file containing default settings for the tool.
 .TP
-.B /var/log/x265_convert_script.log
-Main log file for the script.
+.B ${HOME}/.log/x265_convert_script.log
+Main log file for the tool.
 .TP
-.B /var/log/ffmpeg.log
+.B ${HOME}/.log/ffmpeg.log
 Log file for FFmpeg output.
 .TP
-.B /var/log/remaining.log
+.B ${HOME}/.log/remaining.log
 Log file for tracking remaining files.
 
 .SH ENVIRONMENT
@@ -69,7 +81,7 @@ Log file for tracking remaining files.
 Default log level for the script. Can be overridden with the --log-level option.
 .TP
 .B ACTUAL_DIR
-Default directory to process. Can be overridden with the --dir option.
+Default directory to process. Can be overridden with the --input option.
 
 .SH EXIT STATUS
 .TP

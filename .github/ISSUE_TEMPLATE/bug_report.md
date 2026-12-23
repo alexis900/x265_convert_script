@@ -7,9 +7,9 @@ assignees: ''
 
 ---
 
-**Creation date:** YYYY-MM-DD  
+**Creation date:** YYYY-MM-DD
 **Author:** @{{ github.actor }}
-**Status:** ☐ Open ☐ In progress ☐ In review ☐ Closed  
+**Status:** ☐ Open ☐ In progress ☐ In review ☐ Closed
 **Severity:** ☐ Minor ☐ Major ☐ Critical
 
 ---
@@ -22,7 +22,7 @@ Describe the issue and how it negatively affects functionality.
 
 ### 🔁 Steps to Reproduce
 
-1. Run this command: `./convert.sh --input "video.mp4"`
+1. Run this command: `convert_x265 --input "video.mp4"`
 2. Observe the issue in output
 3. Confirm it occurs consistently
 
@@ -42,16 +42,16 @@ What is happening instead? Include error messages, unexpected output, or behavio
 
 ### 🧪 Environment
 
-- OS: Debian / Ubuntu / Arch / etc.  
-- Bash version: `bash --version`  
-- ffmpeg version: `ffmpeg -version`  
+- OS: Debian / Ubuntu / Arch / etc.
+- Rust version: `rustc --version`
+- ffmpeg version: `ffmpeg -version`
 - Dependencies: ffprobe, mediainfo, etc.
 
 ---
 
 ### ⚠️ Affected Components
 
-List of impacted scripts, modules or functions.
+List of impacted modules or functions.
 
 ---
 

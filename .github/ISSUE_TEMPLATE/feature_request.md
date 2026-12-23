@@ -7,9 +7,9 @@ assignees: ''
 
 ---
 
-**Creation date:** YYYY-MM-DD  
+**Creation date:** YYYY-MM-DD
 **Author:** @{{ github.actor }}
-**Status:** [ ] Open [ ] In progress [ ] In review [ ] Closed  
+**Status:** [ ] Open [ ] In progress [ ] In review [ ] Closed
 **Type:** [ ] Enhancement [ ] Proposal [ ] New plugin
 
 ---
@@ -24,7 +24,7 @@ Briefly describe the proposed feature or idea. Include the context, current limi
 
 - **Current behavior:** What happens today without this feature?
 - **Expected behavior:** What should happen once it's implemented?
-- **Affected components:** Files, modules, or scripts impacted (e.g., `convert_x265`, `file_utils.sh`, etc.)
+- **Affected components:** Files or modules impacted (e.g., `src/conversion.rs`, `src/files.rs`, etc.)
 
 ---
 
@@ -41,8 +41,8 @@ Outline the technical plan or idea:
 
 ### ✅ Acceptance Criteria
 
-- [ ] Feature works with both `--file` and `--dir` inputs.
-- [ ] Compatible with all existing core scripts and plugins.
+- [ ] Feature works with `--input` for files and directories.
+- [ ] Compatible with all existing core modules.
 - [ ] Documentation and help updated.
 - [ ] Error handling and logging integrated.
 
@@ -50,5 +50,5 @@ Outline the technical plan or idea:
 
 ### 🚀 Usage Example
 
-```bash
-./convert.sh --plugin auto_profile --input "movie.mkv"
+```console
+convert_x265 --profile auto_profile --input "movie.mkv"
