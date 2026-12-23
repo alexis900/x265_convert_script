@@ -1,18 +1,34 @@
+//! status_server binary: HTTP API and web UI for live conversion status.
+
+use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::process::Command;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+use x265_convert_script::hooks::{self, HookConfig};
+use x265_convert_script::http_util;
+use x265_convert_script::progress::{self, Progress};
+use x265_convert_script::status_options::{self, Options};
+use x265_convert_script::{ffmpeg, history, stats, xattrs};
 
-#[derive(Default)]
-struct Progress {
-    percent: f64,
-    stage: String,
-    speed: String,
-    file: String,
-    path: String,
-    updated_at: Option<u64>,
+static CODEC_CACHE: LazyLock<Mutex<HashMap<PathBuf, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn cached_codec(path: &Path) -> String {
+    if let Ok(cache) = CODEC_CACHE.lock() {
+        if let Some(codec) = cache.get(path) {
+            return codec.clone();
+        }
+    }
+    let codec = ffmpeg::detect_codec(path);
+    if let Ok(mut cache) = CODEC_CACHE.lock() {
+        cache.insert(path.to_path_buf(), codec.clone());
+    }
+    codec
 }
 
 #[derive(Default)]
@@ -21,15 +37,19 @@ struct QueueInfo {
     done: usize,
 }
 
-struct Options {
-    bind: String,
-    watch_dir: PathBuf,
-    status_file: PathBuf,
-    converter_log: PathBuf,
-}
-
 fn main() {
-    let options = parse_options();
+    if env::args().any(|arg| arg == "-h" || arg == "--help") {
+        status_options::print_help();
+        return;
+    }
+    let options = Arc::new(status_options::parse_options());
+    let hook_config = Arc::new(HookConfig {
+        token: options.hook_token.clone(),
+        plugins: options.plugins.clone(),
+        map_paths: options.map_paths.clone(),
+        converter_bin: options.converter_bin.clone(),
+        converter_log: options.converter_log.clone(),
+    });
     let listener = match TcpListener::bind(&options.bind) {
         Ok(listener) => listener,
         Err(error) => {
@@ -41,11 +61,10 @@ fn main() {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                let watch = options.watch_dir.clone();
-                let status = options.status_file.clone();
-                let log = options.converter_log.clone();
+                let options = options.clone();
+                let hook_config = hook_config.clone();
                 std::thread::spawn(move || {
-                    let _ = handle_connection(stream, &watch, &status, &log);
+                    let _ = handle_connection(stream, &options, &hook_config);
                 });
             }
             Err(error) => eprintln!("Connection error: {error}"),
@@ -53,101 +72,138 @@ fn main() {
     }
 }
 
-fn parse_options() -> Options {
-    let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let mut options = Options {
-        bind: env::var("X265_STATUS_BIND").unwrap_or_else(|_| "0.0.0.0:8099".to_string()),
-        watch_dir: env::var("X265_WATCH_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                PathBuf::from("/mnt/4TB/Multimedia/Series/La que se avecina (2007)")
-            }),
-        status_file: env::var("X265_PROGRESS_FILE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(&home).join(".log/x265_convert_script.log.progress")),
-        converter_log: env::var("X265_CONVERTER_LOG")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                PathBuf::from(&home).join(".cache/x265_convert/converter-watcher.log")
-            }),
-    };
-    let mut args = env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--bind" => {
-                if let Some(value) = args.next() {
-                    options.bind = value;
-                }
-            }
-            "--watch-dir" => {
-                if let Some(value) = args.next() {
-                    options.watch_dir = PathBuf::from(value);
-                }
-            }
-            "--status-file" => {
-                if let Some(value) = args.next() {
-                    options.status_file = PathBuf::from(value);
-                }
-            }
-            "--converter-log" => {
-                if let Some(value) = args.next() {
-                    options.converter_log = PathBuf::from(value);
-                }
-            }
-            _ => {}
-        }
+fn status_text(code: u16) -> &'static str {
+    match code {
+        200 => "200 OK",
+        400 => "400 Bad Request",
+        401 => "401 Unauthorized",
+        404 => "404 Not Found",
+        500 => "500 Internal Server Error",
+        _ => "200 OK",
     }
-    options
 }
 
 fn handle_connection(
     mut stream: TcpStream,
-    watch_dir: &Path,
-    status_file: &Path,
-    converter_log: &Path,
+    options: &Options,
+    hook_config: &HookConfig,
 ) -> std::io::Result<()> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut buffer = [0u8; 8192];
-    let read = stream.read(&mut buffer).unwrap_or(0);
-    let request = String::from_utf8_lossy(&buffer[..read]);
-    let first_line = request.lines().next().unwrap_or("");
-    let mut parts = first_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let path = parts.next().unwrap_or("");
+    let Some(request) = http_util::read_request(&mut stream) else {
+        return Ok(());
+    };
+    let method = request.method.as_str();
+    let path = request.path.as_str();
+    let watch_dir = options.watch_dir.as_path();
+    let status_file = options.status_file.as_path();
+    let converter_log = options.converter_log.as_path();
+
+    if method == "POST" && (path == "/hooks/sonarr" || path == "/hooks/radarr") {
+        let kind = if path.ends_with("sonarr") {
+            "sonarr"
+        } else {
+            "radarr"
+        };
+        let (code, body) = hooks::handle_webhook(hook_config, kind, &request.query, &request.body);
+        return http_util::write_response(
+            &mut stream,
+            status_text(code),
+            "application/json; charset=utf-8",
+            &body,
+        );
+    }
 
     let (content_type, body) = if method == "GET" && (path == "/status" || path == "/api/status") {
         (
             "application/json; charset=utf-8",
             build_json(watch_dir, status_file, converter_log),
         )
+    } else if method == "GET" && (path == "/history" || path == "/api/history") {
+        let history_file = history::history_path_from_progress(status_file);
+        (
+            "application/json; charset=utf-8",
+            history::load_json_items(&history_file, 200),
+        )
+    } else if method == "GET" && (path == "/logs" || path == "/api/logs") {
+        let lines = tail_log_lines(converter_log, 150);
+        let json_lines: Vec<String> = lines
+            .iter()
+            .map(|line| format!("\"{}\"", json_escape(line)))
+            .collect();
+        (
+            "application/json; charset=utf-8",
+            format!("{{\"lines\":[{}]}}", json_lines.join(",")),
+        )
+    } else if method == "GET" && (path == "/stats" || path == "/api/stats") {
+        (
+            "application/json; charset=utf-8",
+            stats::build_stats_json(status_file),
+        )
+    } else if method == "GET" && path == "/style.css" {
+        (
+            "text/css; charset=utf-8",
+            include_str!("status_web.css").to_string(),
+        )
+    } else if method == "GET" && path == "/app.js" {
+        (
+            "application/javascript; charset=utf-8",
+            include_str!("status_web.js").to_string(),
+        )
     } else if method == "GET" && path == "/" {
         ("text/html; charset=utf-8", HTML_PAGE.to_string())
     } else {
         let not_found = r#"{"error":"not found"}"#;
-        write_response(&mut stream, "404 Not Found", "application/json", not_found)?;
-        return Ok(());
+        return http_util::write_response(
+            &mut stream,
+            "404 Not Found",
+            "application/json",
+            not_found,
+        );
     };
 
-    write_response(&mut stream, "200 OK", content_type, &body)
-}
-
-fn write_response(
-    stream: &mut TcpStream,
-    status: &str,
-    content_type: &str,
-    body: &str,
-) -> std::io::Result<()> {
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n\r\n{body}",
-        body.len()
-    );
-    stream.write_all(response.as_bytes())?;
-    stream.flush()
+    http_util::write_response(&mut stream, "200 OK", content_type, &body)
 }
 
 fn build_json(watch_dir: &Path, status_file: &Path, converter_log: &Path) -> String {
-    let progress = read_progress(status_file);
+    let active_status_file = progress::latest_progress_file(status_file);
+    let mut progress = progress::read_progress(&active_status_file);
+    let now = unix_now();
+    let age = progress
+        .updated_at
+        .map(|updated| now.saturating_sub(updated));
     let running = converter_running();
+    if progress::is_stale_complete(&progress, age) {
+        progress = Progress::default();
+    }
+    let estimate_path = progress::estimate_path_from_progress(&active_status_file);
+    let estimate = progress::read_estimate(&estimate_path)
+        .filter(|state| !progress.path.is_empty() && state.input == progress.path);
+    let input_size = if !progress.path.is_empty() && Path::new(&progress.path).exists() {
+        fs::metadata(&progress.path)
+            .map(|metadata| metadata.len())
+            .unwrap_or(0)
+    } else {
+        estimate
+            .as_ref()
+            .map(|state| state.original_size)
+            .unwrap_or(0)
+    };
+    let estimated_size = estimate
+        .as_ref()
+        .map(|state| state.estimated_size)
+        .unwrap_or(0);
+    let output_size = current_output_path(&progress)
+        .and_then(|path| fs::metadata(path).ok())
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    let eta_seconds = if running && progress.stage == "convirtiendo" {
+        compute_eta_seconds(
+            progress.percent,
+            &progress.speed,
+            probe_duration(Path::new(&progress.path)),
+        )
+    } else {
+        0
+    };
     let exclude_output =
         if running && !progress.path.is_empty() && Path::new(&progress.path).exists() {
             current_output_path(&progress)
@@ -156,7 +212,6 @@ fn build_json(watch_dir: &Path, status_file: &Path, converter_log: &Path) -> Str
         };
     let queue = count_queue(watch_dir, exclude_output.as_deref());
     let last_log = tail_line(converter_log);
-    let now = unix_now();
     let age = progress
         .updated_at
         .map(|updated| now.saturating_sub(updated));
@@ -166,14 +221,23 @@ fn build_json(watch_dir: &Path, status_file: &Path, converter_log: &Path) -> Str
     } else {
         "idle"
     };
+    let (title, subtitle) = history::display_title_for_path(&progress.path);
 
+    let now = unix_now();
+    let workers = if running {
+        build_workers_json(status_file, now)
+    } else {
+        "[]".to_string()
+    };
     format!(
-        "{{\"running\":{running},\"status\":\"{status}\",\"percent\":{percent:.1},\"stage\":\"{stage}\",\"speed\":\"{speed}\",\"file\":\"{file}\",\"path\":\"{path}\",\"updated_at\":{updated},\"age_seconds\":{age},\"pending\":{pending},\"done\":{done},\"total\":{total},\"last_log\":\"{last_log}\"}}",
+        "{{\"running\":{running},\"status\":\"{status}\",\"workers\":[{workers}],\"percent\":{percent:.1},\"stage\":\"{stage}\",\"speed\":\"{speed}\",\"file\":\"{file}\",\"path\":\"{path}\",\"title\":\"{title}\",\"subtitle\":\"{subtitle}\",\"input_size\":{input_size},\"estimated_size\":{estimated_size},\"output_size\":{output_size},\"eta_seconds\":{eta_seconds},\"updated_at\":{updated},\"age_seconds\":{age},\"pending\":{pending},\"done\":{done},\"total\":{total},\"last_log\":\"{last_log}\"}}",
         percent = progress.percent,
         stage = json_escape(stage),
         speed = json_escape(&progress.speed),
         file = json_escape(&progress.file),
         path = json_escape(&progress.path),
+        title = json_escape(&title),
+        subtitle = json_escape(&subtitle),
         updated = progress.updated_at.unwrap_or(0),
         age = age.unwrap_or(0),
         pending = queue.pending,
@@ -183,51 +247,63 @@ fn build_json(watch_dir: &Path, status_file: &Path, converter_log: &Path) -> Str
     )
 }
 
-fn read_progress(path: &Path) -> Progress {
-    let Ok(contents) = fs::read_to_string(path) else {
-        return Progress::default();
-    };
-    let updated_at = fs::metadata(path)
-        .ok()
-        .and_then(|meta| meta.modified().ok())
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|duration| duration.as_secs());
-    let line = contents.lines().next().unwrap_or("").trim();
-    let Some(percent_end) = line.find('%') else {
-        return Progress {
-            updated_at,
-            ..Progress::default()
+fn build_workers_json(status_file: &Path, now: u64) -> String {
+    let mut entries = Vec::new();
+    for (slot, path) in progress::progress_files(status_file) {
+        let progress = progress::read_progress(&path);
+        if progress.path.is_empty() {
+            continue;
+        }
+        let age = progress
+            .updated_at
+            .map(|updated| now.saturating_sub(updated))
+            .unwrap_or(u64::MAX);
+        if age > 120 || progress::is_stale_complete(&progress, Some(age)) {
+            continue;
+        }
+        let estimate = progress::read_estimate(&progress::estimate_path_from_progress(&path))
+            .filter(|state| state.input == progress.path);
+        let input_size = if Path::new(&progress.path).exists() {
+            fs::metadata(&progress.path)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0)
+        } else {
+            estimate
+                .as_ref()
+                .map(|state| state.original_size)
+                .unwrap_or(0)
         };
-    };
-    let percent = line[..percent_end].trim().parse::<f64>().unwrap_or(0.0);
-    let rest = line[percent_end + 1..].trim();
-    let (label, suffix) = match rest.rsplit_once(" (") {
-        Some((left, right)) => match right.strip_suffix(')') {
-            Some(suffix) => (left.trim(), Some(suffix)),
-            None => (rest, None),
-        },
-        None => (rest, None),
-    };
-    let (stage, speed) = match suffix {
-        Some(value) if value.starts_with("speed=") => (
-            "convirtiendo".to_string(),
-            value.trim_start_matches("speed=").to_string(),
-        ),
-        Some(value) => (value.to_string(), String::new()),
-        None => ("convirtiendo".to_string(), String::new()),
-    };
-    let file = Path::new(label)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| label.to_string());
-    Progress {
-        percent,
-        stage,
-        speed,
-        file,
-        path: label.to_string(),
-        updated_at,
+        let estimated_size = estimate
+            .as_ref()
+            .map(|state| state.estimated_size)
+            .unwrap_or(0);
+        let output_size = current_output_path(&progress)
+            .and_then(|path| fs::metadata(path).ok())
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
+        let eta_seconds = if progress.stage == "convirtiendo" {
+            compute_eta_seconds(
+                progress.percent,
+                &progress.speed,
+                probe_duration(Path::new(&progress.path)),
+            )
+        } else {
+            0
+        };
+        let (title, subtitle) = history::display_title_for_path(&progress.path);
+        entries.push(format!(
+            "{{\"slot\":{slot},\"percent\":{percent:.1},\"stage\":\"{stage}\",\"speed\":\"{speed}\",\"file\":\"{file}\",\"path\":\"{path}\",\"title\":\"{title}\",\"subtitle\":\"{subtitle}\",\"input_size\":{input_size},\"estimated_size\":{estimated_size},\"output_size\":{output_size},\"eta_seconds\":{eta_seconds},\"updated_at\":{updated},\"age_seconds\":{age}}}",
+            percent = progress.percent,
+            stage = json_escape(&progress.stage),
+            speed = json_escape(&progress.speed),
+            file = json_escape(&progress.file),
+            path = json_escape(&progress.path),
+            title = json_escape(&title),
+            subtitle = json_escape(&subtitle),
+            updated = progress.updated_at.unwrap_or(0),
+        ));
     }
+    entries.join(",")
 }
 
 fn converter_running() -> bool {
@@ -250,6 +326,50 @@ fn converter_running() -> bool {
         }
     }
     false
+}
+
+fn parse_speed(value: &str) -> Option<f64> {
+    value
+        .trim()
+        .trim_end_matches('x')
+        .parse::<f64>()
+        .ok()
+        .filter(|speed| speed.is_finite() && *speed > 0.0)
+}
+
+fn compute_eta_seconds(percent: f64, speed_text: &str, duration_secs: Option<f64>) -> u64 {
+    let Some(duration) = duration_secs.filter(|value| *value > 0.0) else {
+        return 0;
+    };
+    let Some(speed) = parse_speed(speed_text) else {
+        return 0;
+    };
+    let remaining_percent = (100.0 - percent.clamp(0.0, 100.0)).max(0.0);
+    let remaining_media_secs = duration * remaining_percent / 100.0;
+    (remaining_media_secs / speed).round().max(0.0) as u64
+}
+
+fn probe_duration(path: &Path) -> Option<f64> {
+    if !path.is_file() {
+        return None;
+    }
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    value.parse::<f64>().ok().filter(|duration| *duration > 0.0)
 }
 
 fn current_output_path(progress: &Progress) -> Option<PathBuf> {
@@ -279,6 +399,9 @@ fn count_queue(root: &Path, exclude: Option<&Path>) -> QueueInfo {
 }
 
 fn walk_count(dir: &Path, queue: &mut QueueInfo, exclude: Option<&Path>) -> std::io::Result<()> {
+    const VIDEO_EXTENSIONS: &[&str] = &[
+        "mkv", "avi", "mp4", "mov", "wmv", "flv", "m4v", "webm", "3gp",
+    ];
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -291,14 +414,55 @@ fn walk_count(dir: &Path, queue: &mut QueueInfo, exclude: Option<&Path>) -> std:
             }
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(".h264.mkv") {
-                queue.pending += 1;
-            } else if name.ends_with(".x265.mkv") {
-                queue.done += 1;
+            let supported = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| VIDEO_EXTENSIONS.contains(&extension));
+            if !supported {
+                continue;
             }
+            let parts: Vec<&str> = name.rsplitn(3, '.').collect();
+            if parts.len() == 3 && matches!(parts[1], "x265" | "h265" | "x264") {
+                if parts[1] != "x264" {
+                    queue.done += 1;
+                }
+                continue;
+            }
+            if xattrs::check_xattr_skip(&path) || xattrs::check_xattr_larger(&path) {
+                continue;
+            }
+            if !name.contains(".h264.") && cached_codec(&path) == "hevc" {
+                continue;
+            }
+            queue.pending += 1;
         }
     }
     Ok(())
+}
+
+fn tail_log_lines(path: &Path, max_lines: usize) -> Vec<String> {
+    let Ok(mut file) = fs::File::open(path) else {
+        return Vec::new();
+    };
+    let length = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let start = length.saturating_sub(64 * 1024);
+    let _ = file.seek(SeekFrom::Start(start));
+    let mut buffer = Vec::new();
+    let _ = file.read_to_end(&mut buffer);
+    let text = String::from_utf8_lossy(&buffer);
+    let all_lines: Vec<&str> = text.lines().collect();
+    let skip = if start > 0 && all_lines.len() > 1 {
+        1
+    } else {
+        0
+    };
+    let line_slice = &all_lines[skip..];
+    let tail = if line_slice.len() > max_lines {
+        &line_slice[line_slice.len() - max_lines..]
+    } else {
+        line_slice
+    };
+    tail.iter().map(|line| line.to_string()).collect()
 }
 
 fn tail_line(path: &Path) -> String {
@@ -343,36 +507,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_conversion_progress() {
-        let path =
-            std::env::temp_dir().join(format!("x265-progress-test-{}.txt", std::process::id()));
-        fs::write(&path, "42% /videos/17x01.h264.mkv (speed=1.24x)\n").unwrap();
-        let progress = read_progress(&path);
-        assert_eq!(progress.percent, 42.0);
-        assert_eq!(progress.stage, "convirtiendo");
-        assert_eq!(progress.speed, "1.24x");
-        assert_eq!(progress.file, "17x01.h264.mkv");
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn parses_estimation_progress_with_parentheses_in_path() {
-        let path =
-            std::env::temp_dir().join(format!("x265-progress-test-est-{}.txt", std::process::id()));
-        fs::write(
-            &path,
-            "20% /mnt/4TB/La que se avecina (2007)/17x01.h264.mkv (estimating part 1/5)\n",
-        )
-        .unwrap();
-        let progress = read_progress(&path);
-        assert_eq!(progress.percent, 20.0);
-        assert_eq!(progress.stage, "estimating part 1/5");
-        assert_eq!(progress.file, "17x01.h264.mkv");
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
     fn escapes_json_strings() {
         assert_eq!(json_escape("a\"b\\c\nd"), "a\\\"b\\\\c\\nd");
+    }
+
+    #[test]
+    fn computes_eta_from_percent_and_speed() {
+        assert_eq!(compute_eta_seconds(50.0, "10x", Some(1000.0)), 50);
+        assert_eq!(compute_eta_seconds(25.0, "2.5x", Some(1000.0)), 300);
+        assert_eq!(compute_eta_seconds(100.0, "10x", Some(1000.0)), 0);
+        assert_eq!(compute_eta_seconds(50.0, "?", Some(1000.0)), 0);
+        assert_eq!(compute_eta_seconds(50.0, "10x", None), 0);
+    }
+
+    #[test]
+    fn tails_only_requested_log_lines() {
+        let path = std::env::temp_dir().join(format!(
+            "x265-logs-test-{}-{}.log",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let content = (0..10)
+            .map(|index| format!("line-{index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&path, content).unwrap();
+        let lines = tail_log_lines(&path, 3);
+        assert_eq!(lines, vec!["line-7", "line-8", "line-9"]);
+        let _ = fs::remove_file(path);
     }
 }

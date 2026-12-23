@@ -1,18 +1,34 @@
+//! Entry point and CLI orchestration for convert_x265.
+
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use x265_convert_script::{
-    args, backup, config, conversion, ffmpeg, files, logging, paths, update, xattrs,
+    args, backup, config, conversion, ffmpeg, files, logging, paths, plugins, self_update, signals,
+    update, xattrs,
 };
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            if !message.is_empty() {
-                eprintln!("Error: {message}");
+    signals::install();
+    let result = run();
+    match result {
+        Ok(()) => {
+            if let Some(signal) = signals::triggered() {
+                ExitCode::from(signals::exit_code(signal))
+            } else {
+                ExitCode::SUCCESS
             }
-            ExitCode::from(1)
+        }
+        Err(message) => {
+            if let Some(signal) = signals::triggered() {
+                eprintln!("{}", signals::message(signal));
+                ExitCode::from(signals::exit_code(signal))
+            } else {
+                if !message.is_empty() {
+                    eprintln!("Error: {message}");
+                }
+                ExitCode::from(1)
+            }
         }
     }
 }
@@ -38,6 +54,37 @@ fn run() -> Result<(), String> {
         logging::set_level(level);
         cfg.log_level = level;
     }
+    if cli.verbose {
+        logging::set_level(logging::LogLevel::Debug);
+        cfg.log_level = logging::LogLevel::Debug;
+    }
+    if let Some(parallel) = cli.parallel {
+        cfg.parallel = parallel;
+    }
+    if let Some(output) = &cli.output {
+        cfg.output_dir = Some(output.clone());
+    }
+    if let Some(extensions) = &cli.extensions {
+        cfg.include_extensions = Some(extensions.clone());
+    }
+    if let Some(min_size) = cli.min_size {
+        cfg.min_file_size_bytes = min_size;
+    }
+    if let Some(max_age) = cli.max_age {
+        cfg.max_age_seconds = Some(max_age);
+    }
+    if let Some(preset) = &cli.preset {
+        cfg.preset = preset.clone();
+    }
+    if let Some(crf) = &cli.crf {
+        cfg.crf = crf.clone();
+    }
+    if let Some(max_cpu) = cli.max_cpu {
+        cfg.max_cpu_percent = max_cpu;
+    }
+    if let Some(slot) = cli.worker_slot {
+        cfg.worker_slot = slot;
+    }
 
     if cli.help {
         args::print_help(&program);
@@ -58,13 +105,57 @@ fn run() -> Result<(), String> {
         return update::print_version_check(&cfg, &paths::version_path(&share_path));
     }
 
+    let version_path = paths::version_path(&share_path);
+    if cli.rollback_update {
+        let exe =
+            env::current_exe().map_err(|error| format!("Could not locate executable: {error}"))?;
+        let backup_file = self_update::rollback(&exe)?;
+        println!("Rolled back using {}", backup_file.display());
+        return Ok(());
+    }
+    if cli.auto_update {
+        let exe =
+            env::current_exe().map_err(|error| format!("Could not locate executable: {error}"))?;
+        let message = self_update::perform_update(&cfg, &version_path, &exe)?;
+        println!("{message}");
+        return Ok(());
+    }
+    if cfg.auto_update_check && !cli.help && !cli.list_profiles && !cli.list_plugins {
+        if let Ok(outcome) = update::check_for_updates(&cfg, &version_path) {
+            if let update::UpdateOutcome::Available { .. } = outcome {
+                println!("{}", outcome.message());
+            }
+        }
+    }
+
     if cli.list_profiles {
         return list_profiles(&share_path);
+    }
+
+    if cli.list_plugins {
+        return list_plugins(&share_path);
     }
 
     if cli.cleanup_temp_files {
         backup::cleanup_temp_files(&cfg);
         return Ok(());
+    }
+
+    let mut plugin_manager = plugins::PluginManager::new(&share_path);
+    let mut enabled_plugins = if cli.no_plugins {
+        Vec::new()
+    } else {
+        cfg.plugins.clone()
+    };
+    enabled_plugins.extend(cli.plugins.iter().cloned());
+    if let Err(error) = plugin_manager.load_enabled(&enabled_plugins) {
+        logging::error(error);
+        return Err(String::new());
+    }
+    cfg.plugins = enabled_plugins;
+    if let Err(error) = plugin_manager.init(&mut cfg) {
+        logging::debug(format!("Plugin initialization failed: {error}"));
+        return Err(String::new());
     }
 
     if let Some(file) = &cli.codec {
@@ -100,10 +191,17 @@ fn run() -> Result<(), String> {
     check_dependencies()?;
 
     if let Some(file) = cfg.input_file.clone() {
-        if let Err(error) = conversion::process_file(&file, &cfg) {
+        if let Err(error) = conversion::process_file(&file, &cfg, &mut plugin_manager) {
             logging::debug(format!("Processing failed: {error}"));
+            if signals::triggered().is_some() {
+                return Err(error);
+            }
             return Err(String::new());
         }
+        x265_convert_script::notify::send_completion(
+            &cfg,
+            &format!("File converted: {}", file.display()),
+        );
         return Ok(());
     }
 
@@ -120,9 +218,45 @@ fn run() -> Result<(), String> {
         return Err(String::new());
     }
 
-    if let Err(error) = files::process_directory(&cfg) {
+    let directory_result = files::process_directory(&cfg, &mut plugin_manager);
+    match &directory_result {
+        Ok(()) => x265_convert_script::notify::send_completion(
+            &cfg,
+            "Batch conversion finished successfully.",
+        ),
+        Err(error) => {
+            if signals::triggered().is_none() {
+                x265_convert_script::notify::send_completion(
+                    &cfg,
+                    &format!("Batch finished with errors: {error}"),
+                );
+            }
+        }
+    }
+    if let Err(error) = directory_result {
+        if signals::triggered().is_some() {
+            backup::cleanup_temp_files(&cfg);
+            return Err(error);
+        }
         logging::debug(format!("Directory processing failed: {error}"));
         return Err(String::new());
+    }
+    Ok(())
+}
+
+fn list_plugins(share_path: &Path) -> Result<(), String> {
+    let manager = plugins::PluginManager::new(share_path);
+    let entries = manager.list().map_err(|error| {
+        logging::error(error);
+        String::new()
+    })?;
+    println!("Available plugins:");
+    for entry in entries {
+        if entry.description.is_empty() {
+            println!("{}", entry.name);
+        } else {
+            println!("{} - {}", entry.name, entry.description);
+        }
     }
     Ok(())
 }

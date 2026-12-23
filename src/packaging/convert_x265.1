@@ -1,87 +1,195 @@
-.TH CONVERT_X265 1 "2025-01-01" "1.0" "User Commands"
+.TH CONVERT_X265 1 "2026-12-23" "0.0.17" "User Commands"
 .SH NAME
-convert_x265 \- Convert video files to H265 (HEVC) format or change their container.
+convert_x265 \- convert video files to H.265 (HEVC) or change their container.
 
 .SH SYNOPSIS
 .B convert_x265
 [OPTIONS]
 
 .SH DESCRIPTION
-This tool processes video files, converting them to H265 (HEVC) format or changing their container. It supports batch processing of files in a directory and includes options for logging, codec selection, and quality verification.
+.B convert_x265
+processes a video file or recursively scans a directory, converting H.264 and
+other codecs to H.265 (HEVC) with ffmpeg, remuxing HEVC files to the configured
+container, creating backups before conversion and restoring them on failure.
+It is written in Rust and supports profiles, plugins, parallel workers, live
+progress files and notifications.
 
 .SH OPTIONS
 .TP
 .B --help, -h
-Display this help message and exit.
+Show help, usage examples and exit.
 .TP
 .B --version, -v
-Display the version information and check for updates.
+Show version information and check for updates.
 .TP
 .B --input PATH, -i PATH
-Specify a file or directory to process. A directory overrides the default directory specified in preferences.conf.
+Process a single file or recursively scan a directory (overrides ACTUAL_DIR).
+.TP
+.B -o, --output DIRECTORY
+Write converted files to a custom output directory, preserving subdirectories.
 .TP
 .B --codec PATH, -c PATH
-Detect and display the codec used in the specified file.
-.TP
-.B --log-level LEVEL
-Set the log level for the script. Valid levels are DEBUG, INFO, WARNING, and ERROR.
+Detect and print the video codec of a file.
 .TP
 .B --estimate-size PATH
-Estimate the resulting file size after H265 conversion.
+Estimate the resulting size after H.265 conversion by sampling segments.
 .TP
-.B --check-xattr PATH
-Exit successfully when the user.larger extended attribute is present on the file.
+.B --preset VALUE|auto
+Override the encoder preset. With
+.B auto
+the preset is selected from resolution and bitrate metadata.
 .TP
-.B --clear-xattr-larger PATH
-Remove the user.larger extended attribute from the file.
+.B --crf VALUE|auto
+Override the CRF quality. With
+.B auto
+the CRF is selected from resolution and bitrate metadata.
 .TP
-.B --clear-xattr-skip PATH
-Remove the user.skip extended attribute from the file.
+.B --parallel N
+Run between 1 and 8 simultaneous conversions (also PARALLEL in preferences.conf).
 .TP
-.B --list-profiles
-List the available encoding profiles.
+.B --max-cpu PERCENT
+Pause ffmpeg while aggregate CPU usage exceeds this percentage (0 disables it).
+.TP
+.B --ext LIST
+Only process files with the given comma-separated extensions (e.g. mkv,mp4).
+.TP
+.B --min-size SIZE
+Skip files smaller than SIZE; suffixes K, M, G and B are supported.
+.TP
+.B --max-age DURATION
+Only process files modified within DURATION (e.g. 30d, 12h, 45m).
+.TP
+.B --log-level LEVEL
+Set the script log level: DEBUG, INFO, WARNING or ERROR.
+.TP
+.B --verbose
+Enable DEBUG logging (same as --log-level DEBUG).
 .TP
 .B --profile NAME
-Load an encoding profile.
+Load an encoding profile from src/profiles/NAME.conf.
+.TP
+.B --list-profiles
+List available encoding profiles.
+.TP
+.B --plugin NAME
+Enable a plugin from the plugins/ directory (repeatable).
+.TP
+.B --no-plugins
+Ignore plugins configured in preferences.conf.
+.TP
+.B --list-plugins
+List available declarative plugins.
+.TP
+.B --auto-update
+Check for a newer release, download it, verify SHA-256 and install atomically,
+keeping the previous executable as a .old backup.
+.TP
+.B --rollback-update
+Restore the previous executable from the .old backup.
 .TP
 .B --cleanup-temp-files
-This option cleans up temporary files created during processing and exits immediately.
+Remove leftover estimation and temporary files and exit.
+.TP
+.B --check-xattr PATH
+Exit successfully when the user.larger extended attribute is present.
+.TP
+.B --clear-xattr-larger PATH
+Remove the user.larger extended attribute from a file.
+.TP
+.B --clear-xattr-skip PATH
+Remove the user.skip extended attribute from a file.
 
-.SH EXAMPLES
+.SH CONFIGURATION
+Configuration lives in
+.I /usr/local/share/x265_convert_script/src/config/preferences.conf
+(or src/config/preferences.conf in a checkout). Key settings include:
 .TP
-Convert all files in a directory:
-.B convert_x265 --input /path/to/videos
+.B ACTUAL_DIR, OUTPUT_DIR, OUTPUT_EXTENSION
+Default input directory, optional custom output directory and container.
 .TP
-Convert a single file:
-.B convert_x265 --input /path/to/video.mp4
+.B PRESET, CRF, VIDEO_CODEC, AUDIO_CODEC, SUBTITLE_CODEC
+Encoder defaults; PRESET and CRF accept auto.
 .TP
-Specify a custom codec:
-.B convert_x265 --input /path/to/video.mp4 --codec libx264
+.B VIDEO_CODEC, AUDIO_CODEC, SUBTITLE_CODEC, MKV_OPTIONS, MP4_OPTIONS
+Codec selection and container-specific ffmpeg options.
 .TP
-Set the log level to DEBUG:
-.B convert_x265 --log-level DEBUG
+.B SUBTITLE_INCLUDE_LANGS, SUBTITLE_EXCLUDE_LANGS
+Comma-separated subtitle language include/exclude filters.
+.TP
+.B MIN_FILE_SIZE_MB, MAX_FILE_SIZE_MB, MAX_FILE_AGE
+Import filtering thresholds (0 or empty disables a limit).
+.TP
+.B LOG_LEVEL, SCRIPT_LOG_LEVEL, FFMPEG_LOG_LEVEL
+Independent script and ffmpeg log levels.
+.TP
+.B MIN_FREE_SPACE_MB, MAX_CPU_PERCENT
+Pre-flight disk space threshold and optional CPU throttling threshold.
+.TP
+.B ENABLE_PARALLEL_PROCESSING, PARALLEL, MAX_PARALLEL_JOBS
+Parallel worker enable flag and count (1-8).
+.TP
+.B PLUGINS
+Comma-separated plugins enabled by default.
+.TP
+.B NOTIFY_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, NOTIFY_ON_COMPLETION
+Completion/failure notifications through a webhook/ntfy endpoint or Telegram.
+.TP
+.B AUTO_UPDATE_CHECK, UPDATE_URL, UPDATE_SHA256
+Update notification on startup and signed-by-checksum update source.
 
 .SH FILES
 .TP
 .B /usr/local/share/x265_convert_script/src/config/preferences.conf
-Configuration file containing default settings for the tool.
+Main configuration file.
+.TP
+.B /usr/local/share/x265_convert_script/src/profiles/
+Encoding profiles.
+.TP
+.B /usr/local/share/x265_convert_script/plugins/
+Declarative plugins and optional hook commands.
 .TP
 .B ${HOME}/.log/x265_convert_script.log
-Main log file for the tool.
+Main log file (rotated to .old at 10 MiB).
 .TP
 .B ${HOME}/.log/ffmpeg.log
-Log file for FFmpeg output.
+FFmpeg output log.
 .TP
 .B ${HOME}/.log/remaining.log
-Log file for tracking remaining files.
+Pending-files log written by check_x265.
+.TP
+.B ${HOME}/.log/x265_convert_script.log.history
+TSV conversion history.
+.TP
+.B ${HOME}/.log/x265_convert_script.log.progress
+Live progress for the main worker; .progress.N for parallel workers.
 
-.SH ENVIRONMENT
+.SH EXAMPLES
+Convert a directory recursively:
+.PP
+.EX
+convert_x265 --input /mnt/4TB/Multimedia
+.EE
 .TP
-.B LOG_LEVEL
-Default log level for the script. Can be overridden with the --log-level option.
+Convert in parallel with output directory and limits:
+.PP
+.EX
+convert_x265 --input /videos --output /converted --parallel 4 --max-cpu 75
+.EE
 .TP
-.B ACTUAL_DIR
-Default directory to process. Can be overridden with the --input option.
+Use adaptive quality and recent-file filters:
+.PP
+.EX
+convert_x265 --input /videos --preset auto --crf auto --max-age 30d --min-size 100MB
+.EE
+.TP
+Enable the NVENC plugin:
+.PP
+.EX
+convert_x265 --plugin nvenc --input movie.mkv
+.EE
+.TP
+Interrupt safely with Ctrl+C; the running ffmpeg is stopped and partial output
+is removed while preserving the original file.
 
 .SH EXIT STATUS
 .TP
@@ -89,20 +197,24 @@ Default directory to process. Can be overridden with the --input option.
 Success.
 .TP
 .B 1
-General error.
+General error, invalid arguments or failed conversion.
 .TP
-.B 2
-Invalid arguments or missing files.
-
-.SH AUTHOR
-Written by Alejandro Martín Pérez.
-
-.SH REPORTING BUGS
-Report bugs to <https://github.com/alexis900/x265_convert_script/issues>.
+.B 130
+Interrupted by SIGINT.
+.TP
+.B 143
+Terminated by SIGTERM.
 
 .SH SEE ALSO
+.BR check_x265 (1),
 .BR ffmpeg (1),
 .BR ffprobe (1)
 
+.SH AUTHOR
+Alejandro Martin Perez.
+
+.SH REPORTING BUGS
+https://github.com/alexis900/x265_convert_script/issues
+
 .SH COPYRIGHT
-Copyright \(c) 2025 Alejandro Martín Pérez. Licensed under the MIT License.
+Copyright (c) 2025-2026 Alejandro Martin Perez. MIT License.

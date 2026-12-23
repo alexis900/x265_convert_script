@@ -198,6 +198,8 @@ fn converts_h264_to_hevc_and_removes_original() {
         "testsrc=size=160x120:rate=10:duration=1",
         "-c:v",
         "libx264",
+        "-crf",
+        "10",
         "-pix_fmt",
         "yuv420p",
         input.to_str().unwrap(),
@@ -215,6 +217,88 @@ fn converts_h264_to_hevc_and_removes_original() {
     assert!(converted.is_file());
     assert!(!input.exists());
     assert_eq!(codec_of(&converted), "hevc");
+    let history = fs::read_to_string(home.root.join("logs/main.log.history")).unwrap();
+    let fields: Vec<&str> = history.lines().next().unwrap().split('\t').collect();
+    assert_eq!(fields.len(), 7);
+    assert_eq!(
+        fields[4],
+        fs::metadata(&converted).unwrap().len().to_string()
+    );
+    assert!(fields[3].parse::<u64>().unwrap() > 0);
+}
+
+#[test]
+fn converts_files_in_parallel() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = TempHome::new();
+    let config_path = home.root.join("src/config/preferences.conf");
+    let config = fs::read_to_string(&config_path)
+        .unwrap()
+        .replace("SLEEP_TIME=0", "SLEEP_TIME=0\nPARALLEL=2\n");
+    fs::write(&config_path, config).unwrap();
+    for index in 1..=2 {
+        let input = home.media.join(format!("par{index}.h264.mkv"));
+        run_ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x120:rate=10:duration=1",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "10",
+            "-pix_fmt",
+            "yuv420p",
+            input.to_str().unwrap(),
+        ]);
+    }
+    let output = home.run_convert(&["--input", home.media.to_str().unwrap()]);
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Processing 2 files with 2 parallel workers"));
+    assert_eq!(codec_of(&home.media.join("par1.x265.mkv")), "hevc");
+    assert_eq!(codec_of(&home.media.join("par2.x265.mkv")), "hevc");
+    let history = fs::read_to_string(home.root.join("logs/main.log.history")).unwrap();
+    assert_eq!(history.lines().count(), 2);
+}
+
+#[test]
+fn skips_h264_when_estimated_hevc_is_not_smaller() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = TempHome::new();
+    let input = home.media.join("tiny.h264.mkv");
+    run_ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=160x120:rate=10:duration=1",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        input.to_str().unwrap(),
+    ]);
+    let output = home.run_convert(&["--input", home.media.to_str().unwrap()]);
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("is not smaller than original"));
+    assert!(input.is_file());
+    assert!(!home.media.join("tiny.x265.mkv").exists());
+    assert!(xattrs::check_xattr_larger(&input));
 }
 
 #[test]
@@ -274,6 +358,66 @@ fn remuxes_hevc_into_configured_container() {
     assert!(converted.is_file());
     assert!(!input.exists());
     assert_eq!(codec_of(&converted), "hevc");
+}
+
+#[test]
+fn plugins_list_apply_and_fail_cleanly() {
+    let home = TempHome::new();
+    let plugins_dir = home.root.join("plugins");
+    fs::create_dir_all(&plugins_dir).unwrap();
+    fs::write(
+        plugins_dir.join("h264_only.plugin"),
+        "name=h264_only\ndescription=Force libx264\nVIDEO_CODEC=libx264\nPRESET=ultrafast\n",
+    )
+    .unwrap();
+
+    let listed = home.run_convert(&["--list-plugins"]);
+    assert!(listed.status.success());
+    let stdout = String::from_utf8_lossy(&listed.stdout);
+    assert!(stdout.contains("h264_only - Force libx264"));
+
+    let missing = home.run_convert(&[
+        "--plugin",
+        "missing_plugin",
+        "--input",
+        home.media.to_str().unwrap(),
+    ]);
+    assert!(!missing.status.success());
+    let log = fs::read_to_string(home.root.join("logs/main.log")).unwrap_or_default();
+    assert!(log.contains("Plugin not found: missing_plugin"));
+
+    if !ffmpeg_available() {
+        return;
+    }
+    let input = home.media.join("plugin-input.h264.mkv");
+    run_ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=160x120:rate=10:duration=1",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "10",
+        "-pix_fmt",
+        "yuv420p",
+        input.to_str().unwrap(),
+    ]);
+    let converted = home.run_convert(&[
+        "--plugin",
+        "h264_only",
+        "--input",
+        home.media.to_str().unwrap(),
+    ]);
+    assert!(
+        converted.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&converted.stdout),
+        String::from_utf8_lossy(&converted.stderr)
+    );
+    let output = home.media.join("plugin-input.x265.mkv");
+    assert!(output.is_file());
+    assert_eq!(codec_of(&output), "h264");
 }
 
 #[test]

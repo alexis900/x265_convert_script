@@ -1,0 +1,20 @@
+# Plantilla de plugin declarativo.
+# Copia este fichero, renómbralo a <nombre>.plugin y activa con --plugin <nombre>
+# o añadiendo el nombre a PLUGINS en src/config/preferences.conf.
+name=example
+description=Plantilla de plugin sin cambios
+# Mezcladores admitidos:
+# VIDEO_CODEC=libx265
+# PRESET=medium
+# CRF=22
+# AUDIO_CODEC=copy
+# SUBTITLE_CODEC=srt
+# OUTPUT_EXTENSION=mkv
+# QUALITY_ARGS="-preset p4 -tune hq -rc vbr -cq 23 -b:v 0"
+# ====================
+# Hook externo opcional (sin shell, ejecutable directo):
+# command=./mi-plugin
+# Protocolo de command:
+#   <command> init                    -> escribe KEY=value por stdout para sobrescribir config
+#   <command> before-convert --input PATH --output PATH
+#   <command> after-convert --input PATH --output PATH --status ok|failed

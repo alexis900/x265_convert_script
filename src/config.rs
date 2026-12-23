@@ -1,11 +1,14 @@
+//! Runtime configuration loaded from preferences.conf, profiles and plugins.
+
+use crate::filters;
 use crate::logging::LogLevel;
 use crate::paths;
 use std::collections::BTreeMap;
 use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
+/// Resolved runtime configuration including paths, codecs, filters and features.
 pub struct Config {
     pub share_path: PathBuf,
     pub src_path: PathBuf,
@@ -27,10 +30,30 @@ pub struct Config {
     pub backup_dir_is_default: bool,
     pub log_level: LogLevel,
     pub sleep_time: u64,
+    pub parallel: usize,
+    pub worker_slot: usize,
     pub audio_bitrate: String,
     pub pix_fmt: String,
     pub tune: String,
     pub extra_opts: String,
+    pub quality_args: Vec<String>,
+    pub plugins: Vec<String>,
+    pub output_dir: Option<PathBuf>,
+    pub subtitle_include_langs: Vec<String>,
+    pub subtitle_exclude_langs: Vec<String>,
+    pub min_file_size_bytes: u64,
+    pub max_file_size_bytes: Option<u64>,
+    pub max_age_seconds: Option<u64>,
+    pub include_extensions: Option<Vec<String>>,
+    pub max_cpu_percent: u8,
+    pub min_free_space_mb: u64,
+    pub notify_url: String,
+    pub telegram_bot_token: String,
+    pub telegram_chat_id: String,
+    pub notify_on_completion: bool,
+    pub auto_update_check: bool,
+    pub update_url: String,
+    pub update_sha256: String,
     pub values: BTreeMap<String, String>,
 }
 
@@ -68,10 +91,30 @@ impl Config {
             backup_dir_is_default: true,
             log_level: LogLevel::Debug,
             sleep_time: 10,
+            parallel: 1,
+            worker_slot: 0,
             audio_bitrate: String::new(),
             pix_fmt: String::new(),
             tune: String::new(),
             extra_opts: String::new(),
+            quality_args: Vec::new(),
+            plugins: Vec::new(),
+            output_dir: None,
+            subtitle_include_langs: Vec::new(),
+            subtitle_exclude_langs: Vec::new(),
+            min_file_size_bytes: 0,
+            max_file_size_bytes: None,
+            max_age_seconds: None,
+            include_extensions: None,
+            max_cpu_percent: 0,
+            min_free_space_mb: 256,
+            notify_url: String::new(),
+            telegram_bot_token: String::new(),
+            telegram_chat_id: String::new(),
+            notify_on_completion: true,
+            auto_update_check: false,
+            update_url: String::new(),
+            update_sha256: String::new(),
             values,
         };
         config.rebuild();
@@ -142,18 +185,93 @@ impl Config {
             .cloned()
             .unwrap_or_else(|| "error".to_string());
         self.log_level = map
-            .get("LOG_LEVEL")
+            .get("SCRIPT_LOG_LEVEL")
+            .or_else(|| map.get("LOG_LEVEL"))
             .and_then(|v| LogLevel::parse(v))
             .unwrap_or(LogLevel::Debug);
         self.sleep_time = map
             .get("SLEEP_TIME")
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(10);
+        let parallel_enabled = map
+            .get("ENABLE_PARALLEL_PROCESSING")
+            .map(|value| {
+                !matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "false" | "0" | "no" | "off"
+                )
+            })
+            .unwrap_or(true);
+        let parallel_value = map
+            .get("PARALLEL")
+            .or_else(|| map.get("MAX_PARALLEL_JOBS"))
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1)
+            .clamp(1, 8);
+        self.parallel = if parallel_enabled { parallel_value } else { 1 };
         self.audio_bitrate = map.get("AUDIO_BITRATE").cloned().unwrap_or_default();
         self.pix_fmt = map.get("PIX_FMT").cloned().unwrap_or_default();
         self.tune = map.get("TUNE").cloned().unwrap_or_default();
         self.extra_opts = map.get("EXTRA_OPTS").cloned().unwrap_or_default();
+        self.quality_args = map
+            .get("QUALITY_ARGS")
+            .map(|value| value.split_whitespace().map(ToString::to_string).collect())
+            .unwrap_or_default();
+        self.plugins = map
+            .get("PLUGINS")
+            .map(|value| {
+                value
+                    .split(|character: char| character == ',' || character.is_whitespace())
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
 
+        self.output_dir = map
+            .get("OUTPUT_DIR")
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from);
+        self.subtitle_include_langs = parse_languages(map.get("SUBTITLE_INCLUDE_LANGS"));
+        self.subtitle_exclude_langs = parse_languages(map.get("SUBTITLE_EXCLUDE_LANGS"));
+        self.min_file_size_bytes = map
+            .get("MIN_FILE_SIZE_MB")
+            .and_then(|value| parse_megabytes(value))
+            .unwrap_or(0);
+        self.max_file_size_bytes = map
+            .get("MAX_FILE_SIZE_MB")
+            .and_then(|value| parse_megabytes(value))
+            .filter(|value| *value > 0);
+        self.max_age_seconds = map
+            .get("MAX_FILE_AGE")
+            .and_then(|value| filters::parse_age_seconds(value).ok());
+        self.include_extensions = map
+            .get("INCLUDE_EXTENSIONS")
+            .and_then(|value| filters::parse_extensions(value).ok());
+        self.max_cpu_percent = map
+            .get("MAX_CPU_PERCENT")
+            .and_then(|value| value.trim().parse::<u8>().ok())
+            .unwrap_or(0)
+            .min(100);
+        self.min_free_space_mb = map
+            .get("MIN_FREE_SPACE_MB")
+            .and_then(|value| parse_megabytes(value))
+            .map(|bytes| bytes / (1024 * 1024))
+            .unwrap_or(256);
+        self.notify_url = map.get("NOTIFY_URL").cloned().unwrap_or_default();
+        self.telegram_bot_token = map.get("TELEGRAM_BOT_TOKEN").cloned().unwrap_or_default();
+        self.telegram_chat_id = map.get("TELEGRAM_CHAT_ID").cloned().unwrap_or_default();
+        self.notify_on_completion = map
+            .get("NOTIFY_ON_COMPLETION")
+            .map(|value| parse_flag(value, true))
+            .unwrap_or(true);
+        self.auto_update_check = map
+            .get("AUTO_UPDATE_CHECK")
+            .map(|value| parse_flag(value, false))
+            .unwrap_or(false);
+        self.update_url = map.get("UPDATE_URL").cloned().unwrap_or_default();
+        self.update_sha256 = map.get("UPDATE_SHA256").cloned().unwrap_or_default();
         let default_backup = self.actual_dir.join("backup");
         match map.get("BACKUP_DIR") {
             Some(value) if !value.is_empty() => {
@@ -187,6 +305,24 @@ impl Config {
         }
     }
 
+    pub fn apply_plugin_override(&mut self, key: &str, value: &str) -> Result<(), String> {
+        match key {
+            "VIDEO_CODEC" => self.video_codec = value.to_string(),
+            "PRESET" => self.preset = value.to_string(),
+            "CRF" => self.crf = value.to_string(),
+            "AUDIO_CODEC" => self.audio_codec = value.to_string(),
+            "SUBTITLE_CODEC" => self.subtitle_codec = value.to_string(),
+            "OUTPUT_EXTENSION" => self.output_extension = value.to_string(),
+            "FFMPEG_LOG_LEVEL" => self.ffmpeg_log_level = value.to_string(),
+            "QUALITY_ARGS" => {
+                self.quality_args = value.split_whitespace().map(ToString::to_string).collect();
+            }
+            _ => return Err(format!("Unsupported plugin setting: {key}")),
+        }
+        self.values.insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
     pub fn output_extension_no_dot(&self) -> &str {
         self.output_extension.trim_start_matches('.')
     }
@@ -204,199 +340,101 @@ impl Config {
     }
 }
 
-pub fn parse_values_file(
-    path: &Path,
-    base: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, String>, String> {
-    let contents = fs::read_to_string(path)
-        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-    let mut values = base.clone();
-    for (line_number, raw_line) in contents.lines().enumerate() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let line = line.strip_prefix("export ").unwrap_or(line).trim();
-        let Some((key, raw_value)) = line.split_once('=') else {
-            return Err(format!(
-                "Invalid configuration line {}:{}: {}",
-                path.display(),
-                line_number + 1,
-                raw_line
-            ));
-        };
-        let key = key.trim();
-        if !is_valid_key(key) {
-            return Err(format!(
-                "Invalid configuration key {}:{}: {}",
-                path.display(),
-                line_number + 1,
-                key
-            ));
-        }
-        let (value, should_expand) = parse_raw_value(raw_value);
-        let value = if should_expand {
-            expand_variables(&value, &values)
-        } else {
-            value
-        };
-        values.insert(key.to_string(), value);
-    }
-    Ok(values)
+fn parse_languages(value: Option<&String>) -> Vec<String> {
+    value
+        .map(|raw| {
+            raw.split(|c: char| c == ',' || c.is_whitespace())
+                .map(|part| part.trim().to_ascii_lowercase())
+                .filter(|part| !part.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-fn is_valid_key(key: &str) -> bool {
-    let mut chars = key.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
-        _ => return false,
+fn parse_megabytes(value: &str) -> Option<u64> {
+    let number = value.trim().parse::<f64>().ok()?;
+    if !number.is_finite() || number < 0.0 {
+        return None;
     }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    Some((number * 1024.0 * 1024.0).round() as u64)
 }
 
-fn parse_raw_value(raw: &str) -> (String, bool) {
-    let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix('"') {
-        let mut value = String::new();
-        let mut escaped = false;
-        for c in rest.chars() {
-            if escaped {
-                value.push(c);
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == '"' {
-                return (value, true);
-            } else {
-                value.push(c);
-            }
-        }
-        return (value, true);
+fn parse_flag(value: &str, default: bool) -> bool {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => true,
+        "0" | "false" | "no" | "off" => false,
+        _ => default,
     }
-    if let Some(rest) = trimmed.strip_prefix('\'') {
-        if let Some(end) = rest.find('\'') {
-            return (rest[..end].to_string(), false);
-        }
-        return (rest.to_string(), false);
-    }
-    // Strip an unquoted comment that starts after whitespace.
-    let mut value = String::new();
-    let mut previous_whitespace = false;
-    for c in trimmed.chars() {
-        if c == '#' && (value.is_empty() || previous_whitespace) {
-            break;
-        }
-        previous_whitespace = c.is_whitespace();
-        value.push(c);
-    }
-    (value.trim_end().to_string(), true)
 }
 
-pub fn expand_variables(input: &str, values: &BTreeMap<String, String>) -> String {
-    let chars: Vec<char> = input.chars().collect();
-    let mut result = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] != '$' {
-            result.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        if i + 1 < chars.len() && chars[i + 1] == '{' {
-            if let Some(relative_end) = chars[i + 2..].iter().position(|c| *c == '}') {
-                let end = i + 2 + relative_end;
-                let expression: String = chars[i + 2..end].iter().collect();
-                let (name, default) = match expression.split_once(":-") {
-                    Some((name, default)) => (name, Some(default)),
-                    None => (expression.as_str(), None),
-                };
-                let looked_up = lookup_variable(name, values);
-                match looked_up {
-                    Some(value) if !value.is_empty() => result.push_str(&value),
-                    _ => {
-                        if let Some(default) = default {
-                            result.push_str(&expand_variables(default, values));
-                        }
-                    }
-                }
-                i = end + 1;
-                continue;
-            }
-        }
-        if i + 1 < chars.len() && (chars[i + 1].is_ascii_alphabetic() || chars[i + 1] == '_') {
-            let mut end = i + 2;
-            while end < chars.len() && (chars[end].is_ascii_alphanumeric() || chars[end] == '_') {
-                end += 1;
-            }
-            let name: String = chars[i + 1..end].iter().collect();
-            if let Some(value) = lookup_variable(&name, values) {
-                result.push_str(&value);
-            }
-            i = end;
-            continue;
-        }
-        result.push('$');
-        i += 1;
-    }
-    result
-}
-
-fn lookup_variable(name: &str, values: &BTreeMap<String, String>) -> Option<String> {
-    if let Some(value) = values.get(name) {
-        return Some(value.clone());
-    }
-    env::var(name).ok()
-}
+pub use crate::config_parser::{expand_variables, parse_values_file, parse_values_text};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn parse_inline(text: &str) -> BTreeMap<String, String> {
-        let mut map = BTreeMap::new();
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            let (key, raw) = trimmed.split_once('=').unwrap();
-            let (value, expand) = parse_raw_value(raw);
-            let value = if expand {
-                expand_variables(&value, &map)
-            } else {
-                value
-            };
-            map.insert(key.trim().to_string(), value);
-        }
-        map
-    }
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn expands_defaults_and_references() {
-        let map = parse_inline(
-            r#"
-ACTUAL_DIR="/mnt/4TB/Multimedia"
-BACKUP_DIR="${ACTUAL_DIR}/backup"
-LOG_LEVEL="${X265_TEST_UNSET_LEVEL:-DEBUG}"
-EXTRA_OPTS="-x265-params profile=main"
-"#,
+    fn parses_advanced_configuration_options() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("x265-config-test-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(root.join("src/config")).unwrap();
+        let prefs = r#"
+ACTUAL_DIR="/videos"
+OUTPUT_DIR="/out"
+OUTPUT_EXTENSION="mkv"
+SCRIPT_LOG_LEVEL="INFO"
+FFMPEG_LOG_LEVEL="warning"
+ENABLE_PARALLEL_PROCESSING="true"
+MAX_PARALLEL_JOBS=4
+SUBTITLE_INCLUDE_LANGS="eng, spa"
+SUBTITLE_EXCLUDE_LANGS="fre"
+MIN_FILE_SIZE_MB=50
+MAX_FILE_SIZE_MB=1000
+MAX_FILE_AGE="30d"
+INCLUDE_EXTENSIONS="mkv,mp4"
+MIN_FREE_SPACE_MB=128
+MAX_CPU_PERCENT=75
+NOTIFY_URL="https://ntfy.sh/test"
+TELEGRAM_BOT_TOKEN="tok"
+TELEGRAM_CHAT_ID="42"
+NOTIFY_ON_COMPLETION="false"
+AUTO_UPDATE_CHECK="true"
+UPDATE_URL="https://example.com/convert_x265"
+UPDATE_SHA256="abc"
+PRESET="auto"
+CRF="auto"
+"#;
+        std::fs::write(root.join("src/config/preferences.conf"), prefs).unwrap();
+        let cfg = Config::load(&root).unwrap();
+        assert_eq!(cfg.output_dir, Some(PathBuf::from("/out")));
+        assert_eq!(cfg.log_level, LogLevel::Info);
+        assert_eq!(cfg.ffmpeg_log_level, "warning");
+        assert_eq!(cfg.parallel, 4);
+        assert_eq!(cfg.subtitle_include_langs, vec!["eng", "spa"]);
+        assert_eq!(cfg.subtitle_exclude_langs, vec!["fre"]);
+        assert_eq!(cfg.min_file_size_bytes, 50 * 1024 * 1024);
+        assert_eq!(cfg.max_file_size_bytes, Some(1000 * 1024 * 1024));
+        assert_eq!(cfg.max_age_seconds, Some(30 * 86400));
+        assert_eq!(
+            cfg.include_extensions,
+            Some(vec!["mkv".to_string(), "mp4".to_string()])
         );
-        assert_eq!(map["ACTUAL_DIR"], "/mnt/4TB/Multimedia");
-        assert_eq!(map["BACKUP_DIR"], "/mnt/4TB/Multimedia/backup");
-        assert_eq!(map["LOG_LEVEL"], "DEBUG");
-        assert_eq!(map["EXTRA_OPTS"], "-x265-params profile=main");
-    }
-
-    #[test]
-    fn parses_single_quotes_without_expansion() {
-        let (value, expand) = parse_raw_value("'${HOME}$x'");
-        assert_eq!(value, "${HOME}$x");
-        assert!(!expand);
-    }
-
-    #[test]
-    fn strips_unquoted_comments() {
-        let (value, _) = parse_raw_value("mkv # container");
-        assert_eq!(value, "mkv");
+        assert_eq!(cfg.min_free_space_mb, 128);
+        assert_eq!(cfg.max_cpu_percent, 75);
+        assert_eq!(cfg.notify_url, "https://ntfy.sh/test");
+        assert_eq!(cfg.telegram_bot_token, "tok");
+        assert_eq!(cfg.telegram_chat_id, "42");
+        assert!(!cfg.notify_on_completion);
+        assert!(cfg.auto_update_check);
+        assert_eq!(cfg.update_url, "https://example.com/convert_x265");
+        assert_eq!(cfg.update_sha256, "abc");
+        assert_eq!(cfg.preset, "auto");
+        assert_eq!(cfg.crf, "auto");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

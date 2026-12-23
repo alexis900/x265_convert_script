@@ -1,15 +1,15 @@
+//! ffprobe inspection and ffmpeg conversion/remux orchestration.
+
 use crate::config::Config;
 use crate::logging;
+use crate::media_util::{human_size, tail_file, TempDir};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
+/// Detect the first video stream codec name with ffprobe.
 pub fn detect_codec(path: &Path) -> String {
     let output = ffprobe_output(&[
         "-v".into(),
@@ -25,6 +25,7 @@ pub fn detect_codec(path: &Path) -> String {
     output.lines().next().unwrap_or("").trim().to_string()
 }
 
+/// Return codec names for all subtitle streams.
 pub fn subtitle_codecs(path: &Path) -> Vec<String> {
     let output = ffprobe_output(&[
         "-v".into(),
@@ -45,16 +46,21 @@ pub fn subtitle_codecs(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Return true when all subtitle streams are text formats that can be transcoded.
 pub fn has_valid_subtitles(path: &Path) -> bool {
     let codecs = subtitle_codecs(path);
     if codecs.is_empty() {
         return false;
     }
-    codecs
-        .iter()
-        .all(|codec| matches!(codec.as_str(), "srt" | "subrip" | "ass" | "ssa"))
+    codecs.iter().all(|codec| {
+        matches!(
+            codec.as_str(),
+            "srt" | "subrip" | "ass" | "ssa" | "mov_text" | "webvtt"
+        )
+    })
 }
 
+/// Probe the container duration in seconds with ffprobe.
 pub fn probe_duration(path: &Path) -> Option<f64> {
     let output = ffprobe_output(&[
         "-v".into(),
@@ -82,6 +88,20 @@ fn ffprobe_output(args: &[OsString]) -> String {
     }
 }
 
+fn append_video_quality_args(args: &mut Vec<OsString>, cfg: &Config, video_codec: &str) {
+    if !cfg.quality_args.is_empty() && video_codec == cfg.video_codec {
+        args.extend(cfg.quality_args.iter().map(Into::into));
+    } else {
+        args.extend([
+            "-preset".into(),
+            cfg.preset.clone().into(),
+            "-crf".into(),
+            cfg.crf.clone().into(),
+        ]);
+    }
+}
+
+/// Run ffmpeg with logging, signal forwarding and optional CPU throttling.
 pub fn run_ffmpeg(args: &[OsString], cfg: &Config) -> Result<(), String> {
     if let Some(parent) = cfg.ffmpeg_log_file.parent() {
         if !parent.as_os_str().is_empty() {
@@ -102,24 +122,46 @@ pub fn run_ffmpeg(args: &[OsString], cfg: &Config) -> Result<(), String> {
         .try_clone()
         .map_err(|error| format!("Could not clone ffmpeg log handle: {error}"))?;
 
-    let status = Command::new("ffmpeg")
+    let mut child = Command::new("ffmpeg")
+        .args(["-loglevel"])
+        .arg(&cfg.ffmpeg_log_level)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(stderr))
-        .status()
+        .spawn()
         .map_err(|error| format!("Could not execute ffmpeg: {error}"))?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "ffmpeg exited with status {}",
-            status.code().unwrap_or(-1)
-        ))
+    let pid = child.id();
+    crate::signals::set_child(pid);
+    let _cpu_monitor = crate::cpu::CpuMonitor::start(pid, cfg.max_cpu_percent);
+    loop {
+        if let Some(signal) = crate::signals::triggered() {
+            let _ = child.kill();
+            let _ = child.wait();
+            crate::signals::clear_child();
+            return Err(crate::signals::message(signal));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                crate::signals::clear_child();
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(format!(
+                    "ffmpeg exited with status {}",
+                    status.code().unwrap_or(-1)
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => {
+                crate::signals::clear_child();
+                return Err(format!("Could not wait for ffmpeg: {error}"));
+            }
+        }
     }
 }
 
+/// Verify non-empty output, duration tolerance and presence of a video stream.
 pub fn verify_quality(input: &Path, output: &Path, cfg: &Config) -> bool {
     logging::info(format!(
         "Verifying quality of converted file: {}",
@@ -164,6 +206,7 @@ pub fn verify_quality(input: &Path, output: &Path, cfg: &Config) -> bool {
     true
 }
 
+/// Build and run the ffmpeg conversion command with subtitle/format options.
 pub fn video_convert(
     input: &Path,
     output: &Path,
@@ -204,23 +247,52 @@ pub fn video_convert(
 
     let subtitles = subtitle_codecs(input);
     if !subtitles.is_empty() {
-        if !subtitle_codec.is_empty() && has_valid_subtitles(input) {
-            logging::info(format!(
-                "Starting conversion with text subtitles for: {}",
-                input.display()
-            ));
-            args.extend([
-                "-map".into(),
-                "0:s?".into(),
-                "-c:s".into(),
-                subtitle_codec.into(),
-            ]);
+        let filtered_languages =
+            !cfg.subtitle_include_langs.is_empty() || !cfg.subtitle_exclude_langs.is_empty();
+        let selected = if filtered_languages {
+            crate::subtitles::select_subtitle_streams(
+                &crate::subtitles::subtitle_streams(input),
+                &cfg.subtitle_include_langs,
+                &cfg.subtitle_exclude_langs,
+            )
         } else {
+            Vec::new()
+        };
+        if filtered_languages && selected.is_empty() {
             logging::info(format!(
-                "Starting conversion with copied subtitles for: {}",
+                "No subtitle streams match configured languages for: {}",
                 input.display()
             ));
-            args.extend(["-map".into(), "0:s?".into(), "-c:s".into(), "copy".into()]);
+            args.push("-sn".into());
+        } else {
+            let transcode = !subtitle_codec.is_empty() && has_valid_subtitles(input);
+            if transcode {
+                logging::info(format!(
+                    "Starting conversion with text subtitles for: {}",
+                    input.display()
+                ));
+            } else {
+                logging::info(format!(
+                    "Starting conversion with copied subtitles for: {}",
+                    input.display()
+                ));
+            }
+            if filtered_languages {
+                for stream in &selected {
+                    args.push("-map".into());
+                    args.push(format!("0:{}", stream.index).into());
+                }
+            } else {
+                args.extend(["-map".into(), "0:s?".into()]);
+            }
+            args.extend([
+                "-c:s".into(),
+                if transcode {
+                    subtitle_codec.into()
+                } else {
+                    "copy".into()
+                },
+            ]);
         }
     } else {
         logging::info(format!(
@@ -230,17 +302,34 @@ pub fn video_convert(
         args.push("-sn".into());
     }
 
-    args.extend([
-        "-c:v".into(),
-        video_codec.into(),
-        "-preset".into(),
-        cfg.preset.clone().into(),
-        "-crf".into(),
-        cfg.crf.clone().into(),
-        "-c:a".into(),
-        audio_codec.into(),
-        output.as_os_str().to_os_string(),
-    ]);
+    args.extend(["-c:v".into(), video_codec.into()]);
+    append_video_quality_args(&mut args, cfg, video_codec);
+    if !cfg.tune.is_empty() && cfg.quality_args.is_empty() {
+        args.extend(["-tune".into(), cfg.tune.clone().into()]);
+    }
+    if !cfg.pix_fmt.is_empty() {
+        args.extend(["-pix_fmt".into(), cfg.pix_fmt.clone().into()]);
+    }
+    args.extend(["-c:a".into(), audio_codec.into()]);
+    if !cfg.audio_bitrate.is_empty() && audio_codec != "copy" {
+        args.extend(["-b:a".into(), cfg.audio_bitrate.clone().into()]);
+    }
+    if !cfg.extra_opts.is_empty() {
+        for token in cfg.extra_opts.split_whitespace() {
+            args.push(token.into());
+        }
+    }
+    let ext_key = output
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| format!("{}_OPTIONS", value.to_ascii_uppercase()))
+        .unwrap_or_default();
+    if let Some(options) = cfg.values.get(&ext_key) {
+        for token in options.split_whitespace() {
+            args.push(token.into());
+        }
+    }
+    args.push(output.as_os_str().to_os_string());
 
     let duration = probe_duration(input);
     if crate::progress::run_ffmpeg_with_progress(&args, cfg, duration, input).is_ok() {
@@ -252,6 +341,7 @@ pub fn video_convert(
     }
 }
 
+/// Estimate H.265 output size by sampling short segments of the input.
 pub fn estimate_video_size(input: &Path, cfg: &Config) -> Result<u64, String> {
     if !input.is_file() {
         let message = format!("Input file does not exist: {}", input.display());
@@ -325,7 +415,8 @@ pub fn estimate_video_size(input: &Path, cfg: &Config) -> Result<u64, String> {
             logging::LogLevel::Debug,
             format!("Processing part {index} of file {}", input.display()),
         );
-        let stage_percent = ((index + 1) as f64 / max_parts as f64) * 100.0;
+        // Progress reflects completed parts, so 100% is only reached after all parts.
+        let stage_percent = (index as f64 / max_parts as f64) * 100.0;
         crate::progress::report_stage(
             cfg,
             stage_percent,
@@ -333,7 +424,7 @@ pub fn estimate_video_size(input: &Path, cfg: &Config) -> Result<u64, String> {
             &format!("estimating part {}/{}", index + 1, max_parts),
         );
 
-        let args: Vec<OsString> = vec![
+        let mut args: Vec<OsString> = vec![
             "-y".into(),
             "-nostdin".into(),
             "-ss".into(),
@@ -348,17 +439,16 @@ pub fn estimate_video_size(input: &Path, cfg: &Config) -> Result<u64, String> {
             "0:a?".into(),
             "-c:v".into(),
             cfg.video_codec.clone().into(),
-            "-preset".into(),
-            cfg.preset.clone().into(),
-            "-crf".into(),
-            cfg.crf.clone().into(),
+        ];
+        append_video_quality_args(&mut args, cfg, &cfg.video_codec);
+        args.extend([
             "-c:a".into(),
             cfg.audio_codec.clone().into(),
             "-sn".into(),
             "-f".into(),
             "matroska".into(),
             tmp_output.as_os_str().to_os_string(),
-        ];
+        ]);
 
         if let Err(error) = run_ffmpeg(&args, cfg) {
             let tail = tail_file(&cfg.ffmpeg_log_file, 20);
@@ -407,67 +497,4 @@ pub fn estimate_video_size(input: &Path, cfg: &Config) -> Result<u64, String> {
         ),
     );
     Ok(estimated)
-}
-
-pub fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 6] = ["B", "K", "M", "G", "T", "P"];
-    if bytes < 1024 {
-        return format!("{bytes}");
-    }
-    let mut value = bytes as f64;
-    let mut unit_index = 0;
-    while value >= 1024.0 && unit_index + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit_index += 1;
-    }
-    if value < 10.0 {
-        format!("{value:.1}{}", UNITS[unit_index])
-    } else {
-        format!("{value:.0}{}", UNITS[unit_index])
-    }
-}
-
-fn tail_file(path: &Path, max_lines: usize) -> String {
-    let Ok(bytes) = fs::read(path) else {
-        return String::new();
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(max_lines);
-    lines[start..].join("\n")
-}
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new() -> Result<Self, String> {
-        let root = std::env::temp_dir();
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
-        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let name = format!("x265_estimate.{}.{}.{}", std::process::id(), counter, nonce);
-        let path = root.join(name);
-        fs::create_dir(&path).map_err(|error| error.to_string())?;
-        Ok(Self { path })
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-#[allow(dead_code)]
-pub fn append_log_line(path: &Path, line: &str) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{line}");
-    }
 }

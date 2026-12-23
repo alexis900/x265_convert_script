@@ -1,12 +1,17 @@
+//! Per-file conversion flow, output paths, backups, hooks and history.
+
 use crate::backup;
 use crate::config::Config;
 use crate::ffmpeg;
+use crate::history;
 use crate::logging;
+use crate::plugins::PluginManager;
 use crate::xattrs;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Compute the output path, honoring custom output directories and codec suffix stripping.
 pub fn get_output_path(input: &Path, codec_suffix: &str, cfg: &Config) -> Result<PathBuf, String> {
     if cfg.output_extension.is_empty() {
         return Err("OUTPUT_EXTENSION is not defined.".to_string());
@@ -22,7 +27,23 @@ pub fn get_output_path(input: &Path, codec_suffix: &str, cfg: &Config) -> Result
         .unwrap_or_else(|| file_name.into_owned());
 
     let base_name = strip_codec_suffix(&stem);
-    let directory = input.parent().unwrap_or_else(|| Path::new(""));
+    let directory = if let Some(output_dir) = &cfg.output_dir {
+        let relative = if !cfg.actual_dir.as_os_str().is_empty() {
+            input
+                .parent()
+                .and_then(|parent| parent.strip_prefix(&cfg.actual_dir).ok())
+                .unwrap_or_else(|| Path::new(""))
+        } else {
+            Path::new("")
+        };
+        output_dir.join(relative)
+    } else {
+        input
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf()
+    };
     let extension = cfg
         .output_extension
         .strip_prefix('.')
@@ -40,7 +61,8 @@ fn strip_codec_suffix(name: &str) -> String {
     name.to_string()
 }
 
-pub fn process_file(file: &Path, cfg: &Config) -> Result<(), String> {
+/// Process one input file: validate, adapt quality, convert/remux and record history.
+pub fn process_file(file: &Path, cfg: &Config, plugins: &mut PluginManager) -> Result<(), String> {
     if !file.is_file() {
         let message = format!("File does not exist: {}", file.display());
         logging::error(&message);
@@ -48,6 +70,20 @@ pub fn process_file(file: &Path, cfg: &Config) -> Result<(), String> {
     }
 
     let codec = ffmpeg::detect_codec(file);
+    let _lock = match crate::lock::acquire(file) {
+        Ok(Some(lock)) => Some(lock),
+        Ok(None) => {
+            logging::debug(format!(
+                "Skipping {}: already being converted by another process",
+                file.display()
+            ));
+            return Ok(());
+        }
+        Err(error) => {
+            logging::warning(format!("Could not lock {}: {error}", file.display()));
+            None
+        }
+    };
     if codec.is_empty() {
         let message = format!("Could not detect codec of file {}", file.display());
         logging::error(&message);
@@ -71,15 +107,103 @@ pub fn process_file(file: &Path, cfg: &Config) -> Result<(), String> {
         file.display(),
         new_path.display()
     ));
+    if let Err(error) = crate::validation::validate_file(file, new_path.parent(), cfg) {
+        logging::error(&error);
+        return Err(error);
+    }
+    if let Some(parent) = new_path.parent() {
+        if let Err(error) = crate::validation::ensure_writable_dir(parent) {
+            logging::error(&error);
+            return Err(error);
+        }
+    }
 
+    plugins.before_convert(file, &new_path)?;
+
+    let mut effective = cfg.clone();
+    if effective.preset.eq_ignore_ascii_case("auto") || effective.crf.eq_ignore_ascii_case("auto") {
+        let metadata = crate::adaptive::probe_metadata(file);
+        let (preset, crf) =
+            crate::adaptive::resolve_quality(&effective.preset, &effective.crf, &metadata);
+        logging::info(format!(
+            "Adaptive quality for {}: {}x{}, {} bps -> preset {}, CRF {}",
+            file.display(),
+            metadata.width,
+            metadata.height,
+            metadata.bitrate_bps,
+            preset,
+            crf
+        ));
+        effective.preset = preset;
+        effective.crf = crf;
+    }
+    let cfg = &effective;
+
+    let started = std::time::Instant::now();
+    let input_size = std::fs::metadata(file)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    crate::progress::reset_estimate(cfg, file, input_size);
     let extension = file
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("");
-    if codec == "hevc" && extension != cfg.output_extension_no_dot() {
-        remux_video(file, &new_path, cfg)
-    } else {
-        convert_to_h265_or_change_container(file, new_path, &codec, cfg)
+    let result: Result<bool, String> =
+        if codec == "hevc" && extension != cfg.output_extension_no_dot() {
+            remux_video(file, &new_path, cfg)
+        } else {
+            convert_to_h265_or_change_container(file, new_path.clone(), &codec, cfg)
+        };
+    match result {
+        Ok(true) => {
+            let output_size = std::fs::metadata(&new_path)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0);
+            let history_entry = history::HistoryEntry::new(
+                "ok",
+                started.elapsed().as_secs(),
+                input_size,
+                output_size,
+                file,
+                &new_path,
+            );
+            if let Err(error) = history::record(&cfg.log_file, &history_entry) {
+                logging::warning(format!("Could not record conversion history: {error}"));
+            }
+            plugins.after_convert(file, &new_path, true);
+            crate::progress::clear_progress(cfg);
+            Ok(())
+        }
+        Ok(false) => {
+            crate::progress::clear_progress(cfg);
+            Ok(())
+        }
+        Err(error) => {
+            crate::progress::clear_progress(cfg);
+            if crate::signals::triggered().is_some() {
+                logging::warning(format!(
+                    "Conversion interrupted for {}: {error}",
+                    file.display()
+                ));
+                return Err(error);
+            }
+            crate::notify::send_failure(cfg, &file.display().to_string(), &error);
+            let history_entry = history::HistoryEntry::new(
+                "failed",
+                started.elapsed().as_secs(),
+                input_size,
+                0,
+                file,
+                &new_path,
+            );
+            if let Err(record_error) = history::record(&cfg.log_file, &history_entry) {
+                logging::warning(format!(
+                    "Could not record conversion history: {record_error}"
+                ));
+            }
+            plugins.after_convert(file, &new_path, false);
+            Err(error)
+        }
     }
 }
 
@@ -93,6 +217,12 @@ fn mark_skip(file: &Path) {
 }
 
 fn restore_backup(input: &Path, cfg: &Config) {
+    // The conversion writes to a separate output path and only removes the
+    // original after success, so on failure/interrupt the original is intact.
+    // Restoring is only needed if the original disappeared unexpectedly.
+    if input.is_file() {
+        return;
+    }
     let backup_path = backup::backup_path_for_file(input, &cfg.backup_dir);
     if backup_path.is_file() {
         if let Err(error) = fs::copy(&backup_path, input) {
@@ -104,7 +234,8 @@ fn restore_backup(input: &Path, cfg: &Config) {
     }
 }
 
-pub fn remux_video(input: &Path, output: &Path, cfg: &Config) -> Result<(), String> {
+/// Remux an HEVC stream into the configured container with backup/restore.
+pub fn remux_video(input: &Path, output: &Path, cfg: &Config) -> Result<bool, String> {
     logging::info(format!(
         "Remuxing HEVC file: {} -> {}",
         input.display(),
@@ -133,6 +264,12 @@ pub fn remux_video(input: &Path, output: &Path, cfg: &Config) -> Result<(), Stri
 
     let duration = ffmpeg::probe_duration(input);
     let ffmpeg_result = crate::progress::run_ffmpeg_with_progress(&args, cfg, duration, input);
+    if ffmpeg_result.is_err() && crate::signals::triggered().is_some() {
+        let _ = fs::remove_file(output);
+        restore_backup(input, cfg);
+        let _ = backup::delete_backup(input, &cfg.backup_dir);
+        return Err(ffmpeg_result.err().unwrap_or_default());
+    }
     if ffmpeg_result.is_ok() && ffmpeg::verify_quality(input, output, cfg) {
         if let Err(error) = fs::remove_file(input) {
             logging::error(format!(
@@ -149,7 +286,7 @@ pub fn remux_video(input: &Path, output: &Path, cfg: &Config) -> Result<(), Stri
             "Remux completed successfully: {}",
             output.display()
         ));
-        return Ok(());
+        return Ok(true);
     }
 
     logging::error(format!("Remux failed for: {}", input.display()));
@@ -160,12 +297,13 @@ pub fn remux_video(input: &Path, output: &Path, cfg: &Config) -> Result<(), Stri
     Err(format!("Remux failed for: {}", input.display()))
 }
 
+/// Convert a file to HEVC (or H264 fallback), estimating size and guarding against growth.
 pub fn convert_to_h265_or_change_container(
     input: &Path,
     mut output: PathBuf,
     codec: &str,
     cfg: &Config,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mut selected_codec = if cfg.video_codec.is_empty() {
         "libx265".to_string()
     } else {
@@ -187,7 +325,9 @@ pub fn convert_to_h265_or_change_container(
                 input.display()
             ));
             let _ = backup::delete_backup(input, &cfg.backup_dir);
-            mark_skip(input);
+            if crate::signals::triggered().is_none() {
+                mark_skip(input);
+            }
             return Err(error);
         }
     };
@@ -208,6 +348,22 @@ pub fn convert_to_h265_or_change_container(
         }
     };
     logging::info(format!("Original file size: {original_size} bytes"));
+    crate::progress::set_estimate(cfg, input, original_size, estimated_size);
+
+    if codec == "h264" && estimated_size >= original_size {
+        logging::info(format!(
+            "Skipping {}: estimated H265 size ({estimated_size} bytes) is not smaller than original ({original_size} bytes)",
+            input.display()
+        ));
+        let _ = backup::delete_backup(input, &cfg.backup_dir);
+        if let Err(error) = xattrs::mark_xattr_larger(input) {
+            logging::error(format!(
+                "Could not mark user.larger on {}: {error}",
+                input.display()
+            ));
+        }
+        return Ok(false);
+    }
 
     if estimated_size > original_size && codec != "h264" {
         logging::info(
@@ -236,7 +392,9 @@ pub fn convert_to_h265_or_change_container(
         let _ = fs::remove_file(&output);
         restore_backup(input, cfg);
         let _ = backup::delete_backup(input, &cfg.backup_dir);
-        mark_skip(input);
+        if crate::signals::triggered().is_none() {
+            mark_skip(input);
+        }
         return Err(error);
     }
 
@@ -275,7 +433,7 @@ pub fn convert_to_h265_or_change_container(
             ));
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

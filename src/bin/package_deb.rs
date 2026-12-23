@@ -1,3 +1,5 @@
+//! package_deb binary: builds the Debian package from release artifacts.
+
 use std::env;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -5,6 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
+    if env::args().any(|arg| arg == "-h" || arg == "--help") {
+        println!("Usage: package_deb");
+        println!();
+        println!("Builds target/deb/x265-convert-script_<version>-<channel>_all.deb");
+        println!("after `cargo build --release`.");
+        return ExitCode::SUCCESS;
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -87,6 +96,10 @@ fn run() -> Result<(), String> {
     )?;
     copy_dir_files(&src_root.join("profiles"), &profiles_dir)?;
     copy_file(&repo_root.join("README.md"), &doc_dir.join("README.md"))?;
+    let development_doc = repo_root.join("docs/DEVELOPMENT.md");
+    if development_doc.is_file() {
+        copy_file(&development_doc, &doc_dir.join("DEVELOPMENT.md"))?;
+    }
     copy_file(
         &src_root.join("packaging/convert_x265.1"),
         &man_dir.join("convert_x265.1"),
@@ -95,6 +108,13 @@ fn run() -> Result<(), String> {
         &src_root.join("packaging/appdata.xml"),
         &metainfo_dir.join("x265_converter_script.appdata.xml"),
     )?;
+    let plugins_source = repo_root.join("plugins");
+    if plugins_source.is_dir() {
+        let plugins_destination = share_base.join("plugins");
+        fs::create_dir_all(&plugins_destination)
+            .map_err(|error| format!("Could not create plugins directory: {error}"))?;
+        copy_dir_files(&plugins_source, &plugins_destination)?;
+    }
 
     let control_dir = staging_root.join("DEBIAN");
     fs::create_dir_all(&control_dir)

@@ -1,11 +1,32 @@
+//! Library crate for the x265 conversion tools.
+
+pub mod adaptive;
 pub mod args;
 pub mod backup;
 pub mod config;
+pub mod config_parser;
 pub mod conversion;
+pub mod cpu;
 pub mod ffmpeg;
 pub mod files;
+pub mod filters;
+pub mod history;
+pub mod hooks;
+pub mod http_util;
+pub mod json;
+pub mod lock;
 pub mod logging;
+pub mod media_util;
+pub mod notify;
 pub mod paths;
+pub mod plugins;
 pub mod progress;
+pub mod self_update;
+pub mod sha256;
+pub mod signals;
+pub mod stats;
+pub mod status_options;
+pub mod subtitles;
 pub mod update;
+pub mod validation;
 pub mod xattrs;

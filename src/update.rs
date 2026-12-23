@@ -1,3 +1,5 @@
+//! Semantic version parsing, update checks and notifications.
+
 use crate::config::Config;
 use std::cmp::Ordering;
 use std::fs;
@@ -5,12 +7,14 @@ use std::path::Path;
 use std::process::Command;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Version and channel parsed from the version file.
 pub struct VersionInfo {
     pub version: String,
     pub channel: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Result of comparing local and remote versions.
 pub enum UpdateOutcome {
     Latest {
         current: String,
@@ -41,6 +45,7 @@ impl UpdateOutcome {
     }
 }
 
+/// Parse VERSION and CHANNEL from version metadata text.
 pub fn parse_version_info(text: &str) -> Result<VersionInfo, String> {
     let version = assignment(text, "VERSION")
         .ok_or_else(|| "Unable to parse version information: missing VERSION.".to_string())?;
@@ -68,6 +73,7 @@ fn assignment(text: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Compare dotted numeric versions.
 pub fn compare_versions(left: &str, right: &str) -> Ordering {
     let left_parts: Vec<&str> = left.split('.').collect();
     let right_parts: Vec<&str> = right.split('.').collect();
@@ -89,6 +95,7 @@ pub fn compare_versions(left: &str, right: &str) -> Ordering {
     Ordering::Equal
 }
 
+/// Compare local version against remote manifest text.
 pub fn evaluate_update(local: &VersionInfo, remote_text: &str) -> UpdateOutcome {
     let Some(latest_version) = assignment(remote_text, "VERSION") else {
         return UpdateOutcome::Warning("Warning: Unable to parse latest version.".to_string());
@@ -106,6 +113,7 @@ pub fn evaluate_update(local: &VersionInfo, remote_text: &str) -> UpdateOutcome 
     }
 }
 
+/// Fetch text from a file:// path or HTTP(S) using curl.
 pub fn fetch_text(url: &str) -> Result<String, String> {
     if let Some(path) = url.strip_prefix("file://") {
         return fs::read_to_string(path).map_err(|error| error.to_string());
@@ -121,6 +129,7 @@ pub fn fetch_text(url: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Read local version and query the configured remote version.
 pub fn check_for_updates(cfg: &Config, version_path: &Path) -> Result<UpdateOutcome, String> {
     let contents = fs::read_to_string(version_path).map_err(|error| {
         format!(
@@ -138,6 +147,7 @@ pub fn check_for_updates(cfg: &Config, version_path: &Path) -> Result<UpdateOutc
     }
 }
 
+/// Print the update check message for --version.
 pub fn print_version_check(cfg: &Config, version_path: &Path) -> Result<(), String> {
     let outcome = check_for_updates(cfg, version_path)?;
     println!("{}", outcome.message());

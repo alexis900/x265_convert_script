@@ -1,0 +1,6 @@
+# Plugin para codificar H.265 con NVIDIA NVENC.
+# Activar con: convert_x265 --plugin nvenc --input ...
+name=nvenc
+description=Usa NVIDIA NVENC (hevc_nvenc) para convertir a H.265
+VIDEO_CODEC=hevc_nvenc
+QUALITY_ARGS="-preset p4 -tune hq -rc vbr -cq 23 -b:v 0"

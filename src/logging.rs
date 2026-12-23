@@ -1,10 +1,16 @@
+//! Leveled logging with terminal colors and automatic file rotation.
+
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// Severity levels ordered from debug to error.
 pub enum LogLevel {
     Debug = 0,
     Info = 1,
@@ -40,6 +46,7 @@ struct Logger {
 
 static LOGGER: Mutex<Option<Logger>> = Mutex::new(None);
 
+/// Initialize the global logger with a file path and level.
 pub fn init(file: PathBuf, level: LogLevel) {
     if let Some(parent) = file.parent() {
         if !parent.as_os_str().is_empty() {
@@ -51,6 +58,7 @@ pub fn init(file: PathBuf, level: LogLevel) {
     }
 }
 
+/// Change the global logger level at runtime.
 pub fn set_level(level: LogLevel) {
     if let Ok(mut guard) = LOGGER.lock() {
         if let Some(logger) = guard.as_mut() {
@@ -59,6 +67,7 @@ pub fn set_level(level: LogLevel) {
     }
 }
 
+/// Return the configured global log level.
 pub fn current_level() -> LogLevel {
     LOGGER
         .lock()
@@ -67,26 +76,32 @@ pub fn current_level() -> LogLevel {
         .unwrap_or(LogLevel::Debug)
 }
 
+/// Log a DEBUG message.
 pub fn debug(message: impl AsRef<str>) {
     log(LogLevel::Debug, message);
 }
 
+/// Log an INFO message.
 pub fn info(message: impl AsRef<str>) {
     log(LogLevel::Info, message);
 }
 
+/// Log a WARNING message.
 pub fn warning(message: impl AsRef<str>) {
     log(LogLevel::Warning, message);
 }
 
+/// Log an ERROR message.
 pub fn error(message: impl AsRef<str>) {
     log(LogLevel::Error, message);
 }
 
+/// Write a leveled log line to stdout and the configured file.
 pub fn log(level: LogLevel, message: impl AsRef<str>) {
     write_log(level, message.as_ref(), false, None);
 }
 
+/// Write a leveled log line to stderr and the configured file.
 pub fn log_err(level: LogLevel, message: impl AsRef<str>) {
     write_log(level, message.as_ref(), true, None);
 }
@@ -109,14 +124,16 @@ fn write_log(level: LogLevel, message: &str, to_stderr: bool, explicit_file: Opt
         return;
     }
 
-    let line = format!("[{}] [{}] {}", timestamp(), level.as_str(), message);
+    let line = format_line(level, message);
 
     if to_stderr {
         let mut err = std::io::stderr().lock();
-        let _ = writeln!(err, "{line}");
+        let colored = colorize(level, &line, std::io::stderr().is_terminal());
+        let _ = writeln!(err, "{colored}");
     } else {
         let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{line}");
+        let colored = colorize(level, &line, std::io::stdout().is_terminal());
+        let _ = writeln!(out, "{colored}");
     }
 
     if let Some(file) = explicit_file.or(default_file.as_deref()) {
@@ -125,10 +142,46 @@ fn write_log(level: LogLevel, message: &str, to_stderr: bool, explicit_file: Opt
                 let _ = fs::create_dir_all(parent);
             }
         }
+        rotate_if_needed(file, MAX_LOG_SIZE);
         if let Ok(mut handle) = OpenOptions::new().create(true).append(true).open(file) {
             let _ = writeln!(handle, "{line}");
         }
     }
+}
+
+fn format_line(level: LogLevel, message: &str) -> String {
+    format!("[{}] [{}] {}", timestamp(), level.as_str(), message)
+}
+
+fn colorize(level: LogLevel, line: &str, terminal: bool) -> String {
+    if !terminal {
+        return line.to_string();
+    }
+    let code = match level {
+        LogLevel::Debug => "36",
+        LogLevel::Info => "32",
+        LogLevel::Warning => "33",
+        LogLevel::Error => "31",
+    };
+    format!("\x1b[{code}m{line}\x1b[0m")
+}
+
+fn rotated_path(file: &Path) -> PathBuf {
+    let mut value: OsString = file.as_os_str().to_os_string();
+    value.push(".old");
+    PathBuf::from(value)
+}
+
+fn rotate_if_needed(file: &Path, limit: u64) {
+    let Ok(metadata) = fs::metadata(file) else {
+        return;
+    };
+    if metadata.len() < limit {
+        return;
+    }
+    let old = rotated_path(file);
+    let _ = fs::remove_file(&old);
+    let _ = fs::rename(file, old);
 }
 
 fn timestamp() -> String {
@@ -178,5 +231,36 @@ mod tests {
     fn formats_known_dates() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_723), (2024, 1, 1));
+    }
+
+    #[test]
+    fn formats_and_colors_levels() {
+        let line = format_line(LogLevel::Warning, "careful");
+        assert!(line.contains("[WARNING] careful"));
+        assert_eq!(colorize(LogLevel::Error, "x", false), "x");
+        assert_eq!(colorize(LogLevel::Error, "x", true), "\x1b[31mx\x1b[0m");
+        assert_eq!(colorize(LogLevel::Debug, "x", true), "\x1b[36mx\x1b[0m");
+        assert_eq!(colorize(LogLevel::Info, "x", true), "\x1b[32mx\x1b[0m");
+        assert_eq!(colorize(LogLevel::Warning, "x", true), "\x1b[33mx\x1b[0m");
+    }
+
+    #[test]
+    fn rotates_log_when_limit_reached() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("x265-log-rotate-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("main.log");
+        fs::write(&file, b"old-content").unwrap();
+        rotate_if_needed(&file, 4);
+        assert!(!file.exists());
+        assert_eq!(fs::read(rotated_path(&file)).unwrap(), b"old-content");
+        fs::write(&file, b"new").unwrap();
+        rotate_if_needed(&file, 100);
+        assert!(file.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 }

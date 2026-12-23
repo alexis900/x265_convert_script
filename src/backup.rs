@@ -1,3 +1,5 @@
+//! Backup creation, restoration helpers and temporary-file cleanup.
+
 use crate::config::Config;
 use crate::logging;
 use std::ffi::c_uint;
@@ -20,6 +22,7 @@ pub fn backup_path_for_file(file: &Path, backup_dir: &Path) -> PathBuf {
     backup_dir.join(format!("{safe}.bak"))
 }
 
+/// Copy an input file into the backup directory before conversion.
 pub fn backup_file(file: &Path, backup_dir: &Path) -> Result<PathBuf, String> {
     let backup_path = backup_path_for_file(file, backup_dir);
     if let Err(error) = fs::create_dir_all(backup_dir) {
@@ -38,6 +41,7 @@ pub fn backup_file(file: &Path, backup_dir: &Path) -> Result<PathBuf, String> {
     Ok(backup_path)
 }
 
+/// Remove the backup copy associated with an input file.
 pub fn delete_backup(file: &Path, backup_dir: &Path) -> Result<(), String> {
     let backup_path = backup_path_for_file(file, backup_dir);
     if !backup_path.is_file() {
@@ -54,6 +58,7 @@ pub fn delete_backup(file: &Path, backup_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Remove leftover estimation directories and temporary part files.
 pub fn cleanup_temp_files(_cfg: &Config) {
     let tmp_root = std::env::var_os("TMPDIR")
         .map(PathBuf::from)

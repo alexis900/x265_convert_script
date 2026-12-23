@@ -1,3 +1,5 @@
+//! Linux extended-attribute helpers for user.larger and user.skip markers.
+
 use std::ffi::{c_char, c_int, CString, OsStr};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -27,6 +29,7 @@ fn path_and_name(path: &Path, name: &str) -> io::Result<(CString, CString)> {
     Ok((path, name))
 }
 
+/// Read an extended attribute value.
 pub fn get(path: &Path, name: &str) -> io::Result<Vec<u8>> {
     let (c_path, c_name) = path_and_name(path, name)?;
     // SAFETY: valid NUL-terminated strings and zero-sized query buffer.
@@ -54,6 +57,7 @@ pub fn get(path: &Path, name: &str) -> io::Result<Vec<u8>> {
     Ok(value)
 }
 
+/// Set an extended attribute value, creating or replacing it.
 pub fn set(path: &Path, name: &str, value: &[u8]) -> io::Result<()> {
     let (c_path, c_name) = path_and_name(path, name)?;
     // SAFETY: all pointers are valid for the duration of the syscall.
@@ -73,6 +77,7 @@ pub fn set(path: &Path, name: &str, value: &[u8]) -> io::Result<()> {
     }
 }
 
+/// Remove an extended attribute if present.
 pub fn remove(path: &Path, name: &str) -> io::Result<()> {
     let (c_path, c_name) = path_and_name(path, name)?;
     // SAFETY: valid NUL-terminated path and attribute name.
@@ -84,6 +89,7 @@ pub fn remove(path: &Path, name: &str) -> io::Result<()> {
     }
 }
 
+/// List extended attribute names for a path.
 pub fn list(path: &Path) -> io::Result<Vec<Vec<u8>>> {
     let c_path = CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
@@ -113,31 +119,38 @@ fn check(path: &Path, name: &str) -> bool {
     matches!(get(path, name), Ok(value) if value == b"true")
 }
 
+/// Return true if user.larger is present.
 pub fn check_xattr_larger(path: &Path) -> bool {
     check(path, ATTR_LARGER)
 }
 
+/// Return true if user.skip is present.
 pub fn check_xattr_skip(path: &Path) -> bool {
     check(path, ATTR_SKIP)
 }
 
+/// Set user.larger on a file.
 pub fn mark_xattr_larger(path: &Path) -> io::Result<()> {
     set(path, ATTR_LARGER, b"true")
 }
 
+/// Set user.skip on a file.
 pub fn mark_xattr_skip(path: &Path) -> io::Result<()> {
     set(path, ATTR_SKIP, b"true")
 }
 
+/// Remove user.larger from a file.
 pub fn clear_xattr_larger(path: &Path) -> io::Result<()> {
     remove(path, ATTR_LARGER)
 }
 
+/// Remove user.skip from a file.
 pub fn clear_xattr_skip(path: &Path) -> io::Result<()> {
     remove(path, ATTR_SKIP)
 }
 
 #[allow(dead_code)]
+/// Convert an OS attribute name to a UTF-8 String.
 pub fn attr_name_from_os(name: &OsStr) -> io::Result<&str> {
     name.to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "attribute name is not UTF-8"))

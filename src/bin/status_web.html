@@ -8,124 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>X265 Status</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #0b1120;
-      --card: rgba(15, 23, 42, .86);
-      --border: rgba(148, 163, 184, .18);
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --soft: #cbd5e1;
-      --green: #22c55e;
-      --blue: #60a5fa;
-      --amber: #fbbf24;
-      --red: #f87171;
-      --track: #1e293b;
-    }
-    * { box-sizing: border-box; }
-    html, body { margin: 0; min-height: 100%; }
-    body {
-      min-height: 100vh;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background:
-        radial-gradient(1100px 600px at 50% -10%, rgba(34, 197, 94, .14), transparent 60%),
-        radial-gradient(900px 500px at 110% 110%, rgba(96, 165, 250, .10), transparent 60%),
-        var(--bg);
-      color: var(--text);
-      padding: max(18px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
-    }
-    .wrap { width: min(720px, 100%); margin: 0 auto; }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
-    .brand h1 { margin: 0; font-size: 1.35rem; letter-spacing: -.02em; }
-    .brand p { margin: 4px 0 0; color: var(--muted); font-size: .86rem; }
-    .pill {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 8px 12px; border-radius: 999px;
-      border: 1px solid var(--border); background: rgba(30, 41, 59, .75);
-      font-size: .82rem; font-weight: 700; color: var(--soft); white-space: nowrap;
-    }
-    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 4px rgba(148,163,184,.12); }
-    .pill.running { color: #bbf7d0; border-color: rgba(34,197,94,.35); background: rgba(22,101,52,.28); }
-    .pill.running .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(34,197,94,.18); animation: pulse 1.6s infinite; }
-    .pill.offline { color: #fecaca; border-color: rgba(248,113,113,.4); background: rgba(127,29,29,.35); }
-    .pill.offline .dot { background: var(--red); }
-    .pill.idle .dot { background: var(--muted); }
-    @keyframes pulse { 50% { box-shadow: 0 0 0 7px rgba(34,197,94,.04); } }
-
-    .hero {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 24px 18px 22px;
-      box-shadow: 0 24px 60px rgba(0,0,0,.32);
-      display: grid;
-      grid-template-columns: 1fr;
-      justify-items: center;
-      gap: 16px;
-    }
-    .ring {
-      --p: 0;
-      width: 176px; height: 176px; border-radius: 50%;
-      background: conic-gradient(var(--green) calc(var(--p) * 1%), var(--track) 0);
-      display: grid; place-items: center;
-      transition: background .35s ease;
-      position: relative;
-    }
-    .ring.estimating { background: conic-gradient(var(--amber) calc(var(--p) * 1%), var(--track) 0); }
-    .ring.idle { background: var(--track); }
-    .ring::after {
-      content: ""; position: absolute; inset: 12px; border-radius: 50%;
-      background: #0f172a; border: 1px solid rgba(148,163,184,.14);
-    }
-    .ring-inner { position: relative; z-index: 1; text-align: center; }
-    .percent { font-size: 2.55rem; line-height: 1; font-weight: 800; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
-    .percent small { font-size: 1.15rem; font-weight: 700; color: var(--muted); margin-left: 2px; }
-    .phase { margin-top: 8px; color: var(--soft); font-size: .86rem; font-weight: 650; }
-
-    .file {
-      width: 100%; text-align: center; font-size: 1.02rem; font-weight: 700;
-      overflow-wrap: anywhere; color: #e2e8f0;
-    }
-    .subline { color: var(--muted); font-size: .82rem; margin-top: -10px; text-align: center; }
-
-    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; margin-top: 2px; }
-    .tile {
-      background: rgba(30, 41, 59, .62);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 13px 14px;
-      min-width: 0;
-    }
-    .tile .k { color: var(--muted); font-size: .7rem; text-transform: uppercase; letter-spacing: .09em; font-weight: 700; }
-    .tile .v { margin-top: 4px; font-size: 1.02rem; font-weight: 750; overflow-wrap: anywhere; }
-    .tile.wide { grid-column: 1 / -1; }
-
-    .queuebar { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 9px; }
-    .queuebar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--blue), var(--green)); border-radius: inherit; transition: width .4s ease; }
-    .queue-text { margin-top: 8px; color: var(--soft); font-size: .82rem; }
-
-    .log {
-      width: 100%; margin-top: 2px;
-      background: rgba(2, 6, 23, .62);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 12px 14px;
-      color: #cbd5e1;
-      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      overflow-wrap: anywhere;
-      min-height: 42px;
-    }
-    .log b { color: var(--muted); font-family: system-ui, sans-serif; font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; display: block; margin-bottom: 4px; }
-    footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: .75rem; margin-top: 12px; padding: 0 4px; }
-    @media (min-width: 640px) {
-      .hero { padding: 28px; grid-template-columns: 210px 1fr; justify-items: stretch; align-items: center; }
-      .ring { grid-row: span 3; justify-self: center; }
-      .file, .subline { text-align: left; }
-      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .log { grid-column: 1 / -1; }
-    }
-  </style>
+    <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div class="wrap">
@@ -154,6 +37,10 @@
           <div id="speed" class="v">—</div>
         </div>
         <div class="tile">
+          <div class="k">Tiempo previsto</div>
+          <div id="eta" class="v">—</div>
+        </div>
+        <div class="tile">
           <div class="k">Actualizado</div>
           <div id="age" class="v">—</div>
         </div>
@@ -163,80 +50,84 @@
           <div class="queuebar"><i id="queueFill"></i></div>
           <div id="queueText" class="queue-text">—</div>
         </div>
+        <div class="tile wide">
+          <div class="k">Peso del capítulo</div>
+          <div class="sizes">
+            <div class="sizebox">
+              <div class="label">Original</div>
+              <div id="inputSize" class="value">—</div>
+            </div>
+            <div class="sizebox">
+              <div class="label">Previsto</div>
+              <div id="estimatedSize" class="value estimated">—</div>
+            </div>
+            <div class="sizebox">
+              <div class="label">Actual</div>
+              <div id="outputSize" class="value actual">—</div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="log"><b>Último log</b><span id="log">—</span></div>
     </main>
 
-    <footer>
+    <section class="wrap workers-wrap">
+      <h2>Trabajos activos</h2>
+      <div id="workers" class="workers-list"><div class="history-empty">Sin trabajos activos.</div></div>
+    </section>
+
+    <section class="wrap">
+      <h2>Estadísticas</h2>
+      <div class="stats-grid">
+        <div class="stat"><div class="k">Convertidos</div><div id="statOk" class="v good">—</div><div id="statFail" class="s">—</div></div>
+        <div class="stat"><div class="k">Original total</div><div id="statInput" class="v">—</div><div id="statOutput" class="s">Final: —</div></div>
+        <div class="stat"><div class="k">Ahorrado</div><div id="statSaved" class="v good">—</div><div id="statSavedPct" class="s">—</div></div>
+        <div class="stat"><div class="k">Tiempo medio</div><div id="statAvg" class="v">—</div><div id="statTotal" class="s">—</div></div>
+        <div class="stat"><div class="k">GPU</div><div id="statGpu" class="v">—</div><div id="statVram" class="s">—</div></div>
+        <div class="stat"><div class="k">CPU</div><div id="statCpu" class="v">—</div><div id="statLoad" class="s">—</div></div>
+        <div class="stat"><div class="k">Cola</div><div id="statQueue" class="v">—</div><div id="statPending" class="s">—</div></div>
+        <div class="stat"><div class="k">Temperatura GPU</div><div id="statTemp" class="v">—</div><div id="statFan" class="s">—</div></div>
+        <div class="stat"><div class="k">Disco /mnt/4TB</div><div id="statDiskFree" class="v">—</div><div id="statDiskTotal" class="s">—</div></div>
+      </div>
+      <div class="charts">
+        <div class="chart-card">
+          <div class="chart-head"><span>Velocidad</span><strong id="chartSpeedValue">—</strong></div>
+          <svg id="chartSpeed" class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline stroke="#22c55e" points="0,30 100,30"></polyline></svg>
+        </div>
+        <div class="chart-card">
+          <div class="chart-head"><span>GPU</span><strong id="chartGpuValue">—</strong></div>
+          <svg id="chartGpu" class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline stroke="#60a5fa" points="0,30 100,30"></polyline></svg>
+        </div>
+        <div class="chart-card">
+          <div class="chart-head"><span>CPU</span><strong id="chartCpuValue">—</strong></div>
+          <svg id="chartCpu" class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline stroke="#fbbf24" points="0,30 100,30"></polyline></svg>
+        </div>
+        <div class="chart-card saved-chart">
+          <div class="chart-head"><span>Ahorro acumulado</span><strong id="chartSavedValue">—</strong></div>
+          <svg id="chartSaved" class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline stroke="#a78bfa" points="0,30 100,30"></polyline></svg>
+        </div>
+      </div>
+      <h3 class="subhead">Ahorro por serie / película</h3>
+      <div id="titleSavings" class="saved-list"><div class="history-empty">Cargando…</div></div>
+    </section>
+
+    <section class="wrap">
+      <h2>Historial de conversiones</h2>
+      <div id="history" class="history-list"><div class="history-empty">Cargando historial…</div></div>
+    </section>
+
+    <section class="wrap">
+      <h2>Logs en vivo</h2>
+      <pre id="logs" class="logs">Cargando logs…</pre>
+    </section>
+
+    <footer class="wrap">
       <span id="updated">Sin conexión</span>
       <span>Actualización automática cada 2 s</span>
     </footer>
   </div>
 
-  <script>
-    const $ = (id) => document.getElementById(id);
-    const fmt = (value) => Number(value || 0).toFixed(1);
-
-    function setState(kind, text) {
-      const pill = $("pill");
-      pill.className = "pill " + kind;
-      $("pillText").textContent = text;
-      $("ring").classList.toggle("estimating", kind === "running" && text.startsWith("Estimando"));
-      $("ring").classList.toggle("idle", kind !== "running");
-      if (kind !== "running") $("ring").style.setProperty("--p", 0);
-    }
-
-    function render(d) {
-      const percent = Math.max(0, Math.min(100, Number(d.percent || 0)));
-      const running = Boolean(d.running);
-      const stage = String(d.stage || "");
-      const estimating = stage.startsWith("estimating");
-
-      if (!running) {
-        setState("idle", "Inactivo");
-        $("ringPhase").textContent = "En espera";
-      } else if (estimating) {
-        setState("running", "Estimando");
-        const part = stage.replace("estimating ", "");
-        $("ringPhase").textContent = "Estimando " + part;
-      } else {
-        setState("running", "Convirtiendo");
-        $("ringPhase").textContent = "Convirtiendo H.265";
-      }
-
-      if (running) $("ring").style.setProperty("--p", percent);
-      $("percent").textContent = fmt(percent);
-      $("file").textContent = d.file || "—";
-      const path = d.path || "";
-      $("subline").textContent = path ? path : "—";
-      $("speed").textContent = d.speed ? d.speed : "—";
-      $("age").textContent = d.age_seconds ? "hace " + d.age_seconds + " s" : "ahora";
-      const done = Number(d.done || 0), pending = Number(d.pending || 0), total = Number(d.total || (done + pending));
-      $("queue").textContent = done + " / " + total + " terminados";
-      $("queueText").textContent = pending + " pendientes · " + done + " convertidos";
-      $("queueFill").style.width = (total > 0 ? (done / total * 100) : 0) + "%";
-      $("log").textContent = d.last_log || "—";
-      $("updated").textContent = "Actualizado " + new Date().toLocaleTimeString("es-ES");
-      document.title = (running ? fmt(percent) + "% · " : "") + "X265 Status";
-    }
-
-    async function tick() {
-      try {
-        const response = await fetch("status", { cache: "no-store" });
-        if (!response.ok) throw new Error("HTTP " + response.status);
-        render(await response.json());
-      } catch (error) {
-        setState("offline", "Sin conexión");
-        $("ringPhase").textContent = "Error de red";
-        $("file").textContent = "No se pudo consultar el servidor";
-        $("subline").textContent = String(error.message || error);
-        $("updated").textContent = "Reintentando…";
-      } finally {
-        setTimeout(tick, 2000);
-      }
-    }
-    tick();
-  </script>
+    <script src="app.js"></script>
 </body>
 </html>

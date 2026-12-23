@@ -1,3 +1,5 @@
+//! Resolution of repository/installation paths for config, profiles and version.
+
 use std::env;
 use std::path::{Path, PathBuf};
 
@@ -42,14 +44,22 @@ pub fn share_path() -> PathBuf {
     PathBuf::from(".")
 }
 
+/// Path of preferences.conf under a share root.
 pub fn preferences_path(share: &Path) -> PathBuf {
     share.join("src/config/preferences.conf")
 }
 
+/// Path of the encoding profiles directory.
 pub fn profiles_dir(share: &Path) -> PathBuf {
     share.join("src/profiles")
 }
 
+/// Path of the plugins directory.
+pub fn plugins_dir(share: &Path) -> PathBuf {
+    share.join("plugins")
+}
+
+/// Path of the version metadata file.
 pub fn version_path(share: &Path) -> PathBuf {
     share.join("src/version")
 }
