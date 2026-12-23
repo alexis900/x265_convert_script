@@ -91,6 +91,118 @@ pub fn cleanup_trash(cfg: &Config) -> (u64, u64) {
     (removed, bytes)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashItem {
+    pub name: String,
+    pub original: String,
+    pub size: u64,
+    pub modified: u64,
+}
+
+/// Decode the original absolute path from a trashed filename.
+pub fn decode_original(name: &str) -> Option<PathBuf> {
+    let (_, flat) = name.split_once("__")?;
+    if flat.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(format!("/{}", flat.replace("__", "/"))))
+}
+
+fn safe_trash_name(name: &str) -> Option<&str> {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return None;
+    }
+    Some(name)
+}
+
+/// List trashed files sorted by most recently modified.
+pub fn list(cfg: &Config) -> Vec<TrashItem> {
+    let Ok(entries) = fs::read_dir(&cfg.trash_dir) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let original = decode_original(&name)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| name.clone());
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        items.push(TrashItem {
+            name,
+            original,
+            size: metadata.len(),
+            modified,
+        });
+    }
+    items.sort_by_key(|right| std::cmp::Reverse(right.modified));
+    items
+}
+
+fn move_file(source: &Path, destination: &Path) -> Result<(), String> {
+    if fs::rename(source, destination).is_ok() {
+        return Ok(());
+    }
+    fs::copy(source, destination)
+        .map_err(|error| format!("Could not restore {}: {error}", destination.display()))?;
+    fs::remove_file(source).map_err(|error| {
+        format!(
+            "Could not remove trashed copy {}: {error}",
+            source.display()
+        )
+    })
+}
+
+/// Restore a trashed file to its original path.
+pub fn restore(cfg: &Config, name: &str) -> Result<PathBuf, String> {
+    let name = safe_trash_name(name).ok_or_else(|| "Invalid trash file name".to_string())?;
+    let source = cfg.trash_dir.join(name);
+    if !source.is_file() {
+        return Err("Trashed file does not exist".to_string());
+    }
+    let original =
+        decode_original(name).ok_or_else(|| "Could not decode original path".to_string())?;
+    if original.exists() {
+        return Err(format!(
+            "Original path already exists: {}",
+            original.display()
+        ));
+    }
+    if let Some(parent) = original.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+    }
+    move_file(&source, &original)?;
+    logging::info(format!(
+        "Restored from trash: {} -> {}",
+        source.display(),
+        original.display()
+    ));
+    Ok(original)
+}
+
+/// Permanently delete a file from trash.
+pub fn delete(cfg: &Config, name: &str) -> Result<(), String> {
+    let name = safe_trash_name(name).ok_or_else(|| "Invalid trash file name".to_string())?;
+    let source = cfg.trash_dir.join(name);
+    if !source.is_file() {
+        return Err("Trashed file does not exist".to_string());
+    }
+    fs::remove_file(&source).map_err(|error| format!("Could not delete trashed file: {error}"))?;
+    logging::info(format!("Deleted from trash: {}", source.display()));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +213,36 @@ mod tests {
             std::env::temp_dir().join(format!("x265-trash-{tag}-{}-{nonce}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn decodes_lists_restores_and_deletes_trash_items() {
+        let root = temp_dir("ui");
+        let original = root.join("source").join("episode.h264.mkv");
+        let trash = root.join("trash");
+        fs::create_dir_all(&trash).unwrap();
+        let trashed = root.join("input").join("episode.h264.mkv");
+        fs::create_dir_all(trashed.parent().unwrap()).unwrap();
+        fs::write(&trashed, b"episode-data").unwrap();
+        let moved = move_to_trash_dir(&trash, &trashed).unwrap();
+        let name = moved.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(decode_original(&name), Some(trashed.clone()));
+        let mut cfg = Config::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        cfg.trash_dir = trash.clone();
+        let items = list(&cfg);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].original, trashed.to_string_lossy());
+        assert_eq!(items[0].size, 12);
+        assert!(restore(&cfg, "bad/name").is_err());
+        let restored = restore(&cfg, &name).unwrap();
+        assert_eq!(restored, trashed);
+        assert_eq!(fs::read(&trashed).unwrap(), b"episode-data");
+        assert!(list(&cfg).is_empty());
+        let moved_again = move_to_trash_dir(&trash, &trashed).unwrap();
+        delete(&cfg, &moved_again.file_name().unwrap().to_string_lossy()).unwrap();
+        assert!(!moved_again.exists());
+        let _ = original;
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

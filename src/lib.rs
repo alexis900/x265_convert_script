@@ -2,6 +2,7 @@
 
 pub mod adaptive;
 pub mod args;
+pub mod audio;
 pub mod backup;
 pub mod config;
 pub mod config_parser;
@@ -35,7 +36,11 @@ pub mod status_data;
 pub mod status_options;
 pub mod subtitles;
 pub mod trash;
+pub mod trash_api;
 pub mod update;
+pub mod upload;
 pub mod validation;
 pub mod web_assets;
+pub mod web_dist;
+pub mod web_settings;
 pub mod xattrs;

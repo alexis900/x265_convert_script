@@ -19,6 +19,7 @@ fn embedded(path: &str) -> Option<&'static str> {
         "/salud" => include_str!("bin/web/salud.html"),
         "/registros" => include_str!("bin/web/registros.html"),
         "/ajustes" => include_str!("bin/web/ajustes.html"),
+        "/subir" => include_str!("bin/web/subir.html"),
         "/style.css" => include_str!("bin/web/style.css"),
         "/common.js" => include_str!("bin/web/common.js"),
         "/status.js" => include_str!("bin/web/status.js"),
@@ -27,6 +28,7 @@ fn embedded(path: &str) -> Option<&'static str> {
         "/controls.js" => include_str!("bin/web/controls.js"),
         "/health.js" => include_str!("bin/web/health.js"),
         "/logs.js" => include_str!("bin/web/logs.js"),
+        "/upload.js" => include_str!("bin/web/upload.js"),
         _ => return None,
     };
     Some(body)
@@ -35,7 +37,13 @@ fn embedded(path: &str) -> Option<&'static str> {
 fn is_page(path: &str) -> bool {
     matches!(
         path,
-        "/" | "/historial" | "/estadisticas" | "/controles" | "/salud" | "/registros" | "/ajustes"
+        "/" | "/historial"
+            | "/estadisticas"
+            | "/controles"
+            | "/salud"
+            | "/registros"
+            | "/ajustes"
+            | "/subir"
     )
 }
 
@@ -82,6 +90,8 @@ mod tests {
             "/salud",
             "/registros",
             "/ajustes",
+            "/subir",
+            "/upload.js",
             "/style.css",
             "/common.js",
             "/status.js",

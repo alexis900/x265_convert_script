@@ -33,6 +33,8 @@ pub struct Config {
     pub parallel: usize,
     pub worker_slot: usize,
     pub audio_bitrate: String,
+    pub audio_order: Vec<String>,
+    pub audio_exclude_latin: bool,
     pub pix_fmt: String,
     pub tune: String,
     pub extra_opts: String,
@@ -58,6 +60,9 @@ pub struct Config {
     pub trash_dir_is_default: bool,
     pub trash_retention_days: u64,
     pub control_dir: PathBuf,
+    pub upload_dir: PathBuf,
+    pub upload_token: String,
+    pub upload_max_mb: u64,
     pub watch_stable_seconds: u64,
     pub watch_mode: bool,
     pub sonarr_url: String,
@@ -113,6 +118,8 @@ impl Config {
             parallel: 1,
             worker_slot: 0,
             audio_bitrate: String::new(),
+            audio_order: Vec::new(),
+            audio_exclude_latin: true,
             pix_fmt: String::new(),
             tune: String::new(),
             extra_opts: String::new(),
@@ -138,6 +145,9 @@ impl Config {
             trash_dir_is_default: true,
             trash_retention_days: 7,
             control_dir: PathBuf::new(),
+            upload_dir: PathBuf::new(),
+            upload_token: String::new(),
+            upload_max_mb: 8192,
             watch_stable_seconds: 0,
             watch_mode: false,
             sonarr_url: String::new(),
@@ -244,6 +254,11 @@ impl Config {
             .clamp(1, 8);
         self.parallel = if parallel_enabled { parallel_value } else { 1 };
         self.audio_bitrate = map.get("AUDIO_BITRATE").cloned().unwrap_or_default();
+        self.audio_order = parse_languages(map.get("AUDIO_ORDER"));
+        self.audio_exclude_latin = map
+            .get("AUDIO_EXCLUDE_LATIN")
+            .map(|value| parse_flag(value, true))
+            .unwrap_or(true);
         self.pix_fmt = map.get("PIX_FMT").cloned().unwrap_or_default();
         self.tune = map.get("TUNE").cloned().unwrap_or_default();
         self.extra_opts = map.get("EXTRA_OPTS").cloned().unwrap_or_default();
@@ -339,6 +354,23 @@ impl Config {
             .filter(|value| !value.trim().is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(&home).join(".cache/x265_convert"));
+        self.upload_dir = map
+            .get("UPLOAD_DIR")
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                if self.actual_dir.as_os_str().is_empty() {
+                    PathBuf::from(&home).join(".local/share/x265_convert/subidas")
+                } else {
+                    self.actual_dir.clone()
+                }
+            });
+        self.upload_token = map.get("UPLOAD_TOKEN").cloned().unwrap_or_default();
+        self.upload_max_mb = map
+            .get("UPLOAD_MAX_MB")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(8192)
+            .max(1);
         self.watch_stable_seconds = map
             .get("WATCH_STABLE_SECONDS")
             .and_then(|value| value.trim().parse::<u64>().ok())

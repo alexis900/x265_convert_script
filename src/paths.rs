@@ -21,6 +21,12 @@ pub fn share_path() -> PathBuf {
                 return installed;
             }
         }
+        if exe.parent() == Some(Path::new("/usr/bin")) {
+            let installed = PathBuf::from("/usr/share/x265_convert_script");
+            if installed.join(config_rel).is_file() {
+                return installed;
+            }
+        }
         for ancestor in exe.ancestors().skip(1) {
             if ancestor.join(config_rel).is_file() {
                 return ancestor.to_path_buf();
@@ -36,9 +42,11 @@ pub fn share_path() -> PathBuf {
         }
     }
 
-    let installed = PathBuf::from("/usr/local/share/x265_convert_script");
-    if installed.join(config_rel).is_file() {
-        return installed;
+    for root in ["/usr/local/share", "/usr/share"] {
+        let installed = PathBuf::from(root).join("x265_convert_script");
+        if installed.join(config_rel).is_file() {
+            return installed;
+        }
     }
 
     PathBuf::from(".")

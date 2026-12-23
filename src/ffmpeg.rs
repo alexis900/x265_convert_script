@@ -237,13 +237,30 @@ pub fn video_convert(
         input.as_os_str().to_os_string(),
         "-map".into(),
         "0:v:0".into(),
-        "-map".into(),
-        "0:a?".into(),
+    ];
+    if cfg.audio_order.is_empty() && !cfg.audio_exclude_latin {
+        args.extend(["-map".into(), "0:a?".into()]);
+    } else {
+        let ordered = crate::audio::order_audio_streams(
+            &crate::audio::audio_streams(input),
+            &cfg.audio_order,
+            cfg.audio_exclude_latin,
+        );
+        if ordered.is_empty() {
+            args.extend(["-map".into(), "0:a?".into()]);
+        } else {
+            for stream in ordered {
+                args.push("-map".into());
+                args.push(format!("0:{}", stream.index).into());
+            }
+        }
+    }
+    args.extend([
         "-map_metadata".into(),
         "0".into(),
         "-map_chapters".into(),
         "0".into(),
-    ];
+    ]);
 
     let subtitles = subtitle_codecs(input);
     if !subtitles.is_empty() {

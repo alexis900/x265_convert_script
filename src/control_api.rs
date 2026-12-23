@@ -3,8 +3,9 @@
 use crate::config::Config;
 use crate::controls;
 use crate::history::json_escape;
-use crate::json::{self, Json};
+use crate::json;
 use crate::paths;
+use crate::web_settings;
 
 fn token_from_query(query: &str) -> Option<&str> {
     query.split('&').find_map(|pair| {
@@ -24,10 +25,6 @@ fn error(code: u16, message: &str) -> Option<(u16, String)> {
     ))
 }
 
-fn string_field<'a>(payload: &'a Json, key: &str) -> Option<&'a str> {
-    payload.get(key).and_then(Json::as_str)
-}
-
 /// Handle GET `/settings` and POST `/control/*`; returns None for other routes.
 pub fn handle(
     method: &str,
@@ -38,7 +35,7 @@ pub fn handle(
 ) -> Option<(u16, String)> {
     if method == "GET" && path == "/settings" {
         let cfg = Config::load(&paths::share_path()).ok()?;
-        return Some((200, controls::settings_json(&cfg)));
+        return Some((200, web_settings::settings_json(&cfg)));
     }
     if method != "POST"
         || !matches!(
@@ -72,22 +69,14 @@ pub fn handle(
                 Ok(value) => value,
                 Err(message) => return error(400, &format!("invalid JSON: {message}")),
             };
-            let preset = string_field(&payload, "preset").unwrap_or("");
-            let crf = string_field(&payload, "crf").unwrap_or("");
-            let nvenc_preset = string_field(&payload, "nvenc_preset").unwrap_or("");
-            let nvenc_cq = string_field(&payload, "nvenc_cq").unwrap_or("");
-            match controls::update_settings(
-                &paths::share_path(),
-                preset,
-                crf,
-                nvenc_preset,
-                nvenc_cq,
-            ) {
+            match web_settings::update_settings(&paths::share_path(), &cfg, &payload) {
                 Ok(()) => Some((
                     200,
                     format!(
                         "{{\"ok\":true,\"settings\":{}}}",
-                        controls::settings_json(&Config::load(&paths::share_path()).unwrap_or(cfg))
+                        web_settings::settings_json(
+                            &Config::load(&paths::share_path()).unwrap_or(cfg)
+                        )
                     ),
                 )),
                 Err(message) => error(400, &message),

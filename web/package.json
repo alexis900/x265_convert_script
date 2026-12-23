@@ -1,0 +1,26 @@
+{
+  "name": "x265-convert-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run i18n:audit && vite build",
+    "preview": "vite preview",
+    "build:neoui": "cd ../vendor/neoui && npx --yes pnpm@11.25.0 install --frozen-lockfile && npx --yes pnpm@11.25.0 build",
+    "build:all": "npm run build:neoui && npm run build",
+    "i18n:audit": "node scripts/i18n-audit.mjs"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "@neoui/tokens": "file:../vendor/neoui/packages/tokens",
+    "@neoui/react": "file:../vendor/neoui/packages/react"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
+  }
+}

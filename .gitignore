@@ -16,3 +16,6 @@ target
 
 # Local untracked overrides and credentials
 config/local.conf
+web/node_modules
+web/dist
+web/.astro

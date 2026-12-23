@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>Subir · X265</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="upload">
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>X265 Convert</h1>
+        <p>Subir capítulos y convertir automáticamente</p>
+      </div>
+    </header>
+    <nav class="tabs">
+      <a href="./" data-nav="queue">Cola</a>
+      <a href="historial" data-nav="history">Historial</a>
+      <a href="estadisticas" data-nav="stats">Estadísticas</a>
+      <a href="controles" data-nav="controls">Controles</a>
+      <a href="salud" data-nav="health">Salud</a>
+      <a href="registros" data-nav="logs">Registros</a>
+      <a href="subir" data-nav="upload">Subir</a>
+      <a href="ajustes" data-nav="settings">Ajustes</a>
+    </nav>
+    <section class="wrap">
+      <div class="control-panel">
+        <form id="uploadForm" class="settings-form">
+          <label>Archivo de vídeo
+            <input id="uploadFile" type="file" accept="video/*,.mkv,.mp4,.avi,.mov,.m4v,.webm">
+          </label>
+          <label>Carpeta destino (relativa a UPLOAD_DIR)
+            <input id="uploadSubdir" type="text" value="Series/La que se avecina (2007)/Temporada 10" autocomplete="off">
+          </label>
+          <label>Token
+            <input id="uploadToken" type="password" autocomplete="off" placeholder="Token de subida">
+          </label>
+          <button class="ctrl-btn" id="uploadBtn" type="submit">Subir y convertir</button>
+        </form>
+        <div class="queuebar"><i id="uploadFill"></i></div>
+        <div id="controlMsg" class="control-msg"></div>
+      </div>
+    </section>
+  </div>
+  <script src="common.js"></script>
+  <script src="upload.js"></script>
+</body>
+</html>
