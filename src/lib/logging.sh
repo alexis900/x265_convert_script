@@ -25,14 +25,12 @@ log() {
     local logfile="$3"
     local timestamp=$(date +"%Y-%m-%d %H:%M:%S")
 
-    if [[ ! -d "${HOME}/.cache/x265_convert/logs/" ]]; then
-        mkdir -p "${HOME}/.cache/x265_convert/logs/"
-    fi
-
     # Fallback logfile if none provided
     if [[ -z "$logfile" ]]; then
         logfile="${HOME}/.cache/x265_convert/logs/x265_convert_script.log"
     fi
+
+    mkdir -p "$(dirname "$logfile")"
 
     # Use the LOG_LEVEL environment variable
     if [[ ${LOG_LEVELS[$level]} -ge ${LOG_LEVELS[$LOG_LEVEL]} ]]; then

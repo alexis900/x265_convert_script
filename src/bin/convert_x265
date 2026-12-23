@@ -73,6 +73,13 @@ for file in "${!required_files[@]}"; do
 done
 
 
+# Ensure the configured log directories exist before any redirection (e.g. ffmpeg)
+for log_path in "$LOG_FILE" "$FFMPEG_LOG_FILE" "$REMAINING_LOG"; do
+    if [[ -n "$log_path" ]]; then
+        mkdir -p "$(dirname "$log_path")"
+    fi
+done
+
 # Function to handle signals
 handle_signal() {
     log "INFO" "Signal received, cleaning up and exiting..." "${LOG_FILE}"
