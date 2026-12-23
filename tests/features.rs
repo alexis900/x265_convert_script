@@ -31,16 +31,17 @@ impl Home {
         fs::create_dir_all(root.join("src/config")).unwrap();
         fs::create_dir_all(root.join("src/profiles")).unwrap();
         fs::create_dir_all(&media).unwrap();
-        fs::write(root.join("src/version"), "VERSION=0.0.17\nCHANNEL=alpha\n").unwrap();
+        fs::write(root.join("src/version"), "VERSION=0.1.0\nCHANNEL=alpha\n").unwrap();
         let remote_version = root.join("remote-version");
-        fs::write(&remote_version, "VERSION=0.0.17\nCHANNEL=alpha\n").unwrap();
+        fs::write(&remote_version, "VERSION=0.1.0\nCHANNEL=alpha\n").unwrap();
         let config = format!(
-            "ACTUAL_DIR=\"{}\"\nLOG_FILE=\"{}/logs/main.log\"\nFFMPEG_LOG_FILE=\"{}/logs/ffmpeg.log\"\nREMAINING_LOG=\"{}/logs/remaining.log\"\nOUTPUT_EXTENSION=\"mkv\"\nDEBUG=false\nCHECK_LATESTS_VERSION=\"file://{}\"\nPRESET=\"ultrafast\"\nCRF=30\nVIDEO_CODEC=\"libx265\"\nAUDIO_CODEC=\"copy\"\nSUBTITLE_CODEC=\"srt\"\nFFMPEG_LOG_LEVEL=\"error\"\nBACKUP_DIR=\"${{ACTUAL_DIR}}/backup\"\nLOG_LEVEL=\"DEBUG\"\nSLEEP_TIME=0\nMIN_FREE_SPACE_MB=1\n",
+            "ACTUAL_DIR=\"{}\"\nLOG_FILE=\"{}/logs/main.log\"\nFFMPEG_LOG_FILE=\"{}/logs/ffmpeg.log\"\nREMAINING_LOG=\"{}/logs/remaining.log\"\nOUTPUT_EXTENSION=\"mkv\"\nDEBUG=false\nCHECK_LATESTS_VERSION=\"file://{}\"\nPRESET=\"ultrafast\"\nCRF=30\nVIDEO_CODEC=\"libx265\"\nAUDIO_CODEC=\"copy\"\nSUBTITLE_CODEC=\"srt\"\nFFMPEG_LOG_LEVEL=\"error\"\nBACKUP_DIR=\"${{ACTUAL_DIR}}/backup\"\nLOG_LEVEL=\"DEBUG\"\nSLEEP_TIME=0\nMIN_FREE_SPACE_MB=1\nTRASH_DIR=\"{}/trash\"\n",
             media.display(),
             root.display(),
             root.display(),
             root.display(),
             remote_version.display(),
+            root.display(),
         );
         fs::write(root.join("src/config/preferences.conf"), config).unwrap();
         Self {

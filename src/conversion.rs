@@ -78,6 +78,7 @@ pub fn process_file(file: &Path, cfg: &Config, plugins: &mut PluginManager) -> R
     }
 
     let codec = ffmpeg::detect_codec(file);
+    crate::controls::wait_if_paused(cfg);
     let _lock = match crate::lock::acquire(file) {
         Ok(Some(lock)) => Some(lock),
         Ok(None) => {
@@ -289,15 +290,15 @@ pub fn remux_video(input: &Path, output: &Path, cfg: &Config) -> Result<bool, St
         return Err(ffmpeg_result.err().unwrap_or_default());
     }
     if ffmpeg_result.is_ok() && ffmpeg::verify_quality(input, output, cfg) {
-        if let Err(error) = fs::remove_file(input) {
+        if let Err(error) = crate::trash::move_to_trash(cfg, input) {
             logging::error(format!(
-                "Could not delete original file after remux: {} ({error})",
+                "Could not trash original file after remux: {} ({error})",
                 input.display()
             ));
             let _ = fs::remove_file(output);
             let _ = backup::delete_backup(input, &cfg.backup_dir);
             mark_skip(input);
-            return Err(error.to_string());
+            return Err(error);
         }
         let _ = backup::delete_backup(input, &cfg.backup_dir);
         logging::info(format!(
@@ -454,16 +455,19 @@ pub fn convert_to_h265_or_change_container(
         return Err("Quality verification failed".to_string());
     }
 
-    logging::info(format!("Deleting original file: {}", input.display()));
-    if let Err(error) = fs::remove_file(input) {
+    logging::info(format!(
+        "Moving original file to trash: {}",
+        input.display()
+    ));
+    if let Err(error) = crate::trash::move_to_trash(cfg, input) {
         logging::error(format!(
-            "Could not delete original file: {} ({error})",
+            "Could not move original file to trash: {} ({error})",
             input.display()
         ));
         let _ = fs::remove_file(&output);
         let _ = backup::delete_backup(input, &cfg.backup_dir);
         mark_skip(input);
-        return Err(error.to_string());
+        return Err(error);
     }
     let _ = backup::delete_backup(input, &cfg.backup_dir);
 

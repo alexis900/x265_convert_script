@@ -54,6 +54,19 @@ pub struct Config {
     pub auto_update_check: bool,
     pub auto_cleanup_orphans: bool,
     pub cleanup_old_days: u64,
+    pub trash_dir: PathBuf,
+    pub trash_dir_is_default: bool,
+    pub trash_retention_days: u64,
+    pub control_dir: PathBuf,
+    pub watch_stable_seconds: u64,
+    pub watch_mode: bool,
+    pub sonarr_url: String,
+    pub sonarr_api_key: String,
+    pub radarr_url: String,
+    pub radarr_api_key: String,
+    pub jellyfin_url: String,
+    pub jellyfin_api_key: String,
+    pub qbittorrent_url: String,
     pub update_url: String,
     pub update_sha256: String,
     pub values: BTreeMap<String, String>,
@@ -69,7 +82,11 @@ impl Config {
             ));
         }
 
-        let values = parse_values_file(&prefs_path, &BTreeMap::new())?;
+        let mut values = parse_values_file(&prefs_path, &BTreeMap::new())?;
+        let local_path = share_path.join("config/local.conf");
+        if local_path.is_file() {
+            values = parse_values_file(&local_path, &values)?;
+        }
         let mut config = Self {
             share_path: share_path.to_path_buf(),
             src_path: share_path.join("src"),
@@ -117,6 +134,19 @@ impl Config {
             auto_update_check: false,
             auto_cleanup_orphans: true,
             cleanup_old_days: 7,
+            trash_dir: PathBuf::new(),
+            trash_dir_is_default: true,
+            trash_retention_days: 7,
+            control_dir: PathBuf::new(),
+            watch_stable_seconds: 0,
+            watch_mode: false,
+            sonarr_url: String::new(),
+            sonarr_api_key: String::new(),
+            radarr_url: String::new(),
+            radarr_api_key: String::new(),
+            jellyfin_url: String::new(),
+            jellyfin_api_key: String::new(),
+            qbittorrent_url: String::new(),
             update_url: String::new(),
             update_sha256: String::new(),
             values,
@@ -283,6 +313,43 @@ impl Config {
             .and_then(|value| value.trim().parse::<u64>().ok())
             .unwrap_or(7)
             .max(1);
+        let default_trash = if self.actual_dir.as_os_str().is_empty() {
+            PathBuf::from(&home).join(".local/share/x265_convert/trash")
+        } else {
+            self.actual_dir.join(".trash")
+        };
+        match map.get("TRASH_DIR") {
+            Some(value) if !value.trim().is_empty() => {
+                let configured = PathBuf::from(value);
+                self.trash_dir_is_default = configured == default_trash;
+                self.trash_dir = configured;
+            }
+            _ => {
+                self.trash_dir_is_default = true;
+                self.trash_dir = default_trash;
+            }
+        }
+        self.trash_retention_days = map
+            .get("TRASH_RETENTION_DAYS")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(7)
+            .max(1);
+        self.control_dir = map
+            .get("CONTROL_DIR")
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(&home).join(".cache/x265_convert"));
+        self.watch_stable_seconds = map
+            .get("WATCH_STABLE_SECONDS")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        self.sonarr_url = map.get("SONARR_URL").cloned().unwrap_or_default();
+        self.sonarr_api_key = map.get("SONARR_API_KEY").cloned().unwrap_or_default();
+        self.radarr_url = map.get("RADARR_URL").cloned().unwrap_or_default();
+        self.radarr_api_key = map.get("RADARR_API_KEY").cloned().unwrap_or_default();
+        self.jellyfin_url = map.get("JELLYFIN_URL").cloned().unwrap_or_default();
+        self.jellyfin_api_key = map.get("JELLYFIN_API_KEY").cloned().unwrap_or_default();
+        self.qbittorrent_url = map.get("QBITTORRENT_URL").cloned().unwrap_or_default();
         self.update_url = map.get("UPDATE_URL").cloned().unwrap_or_default();
         self.update_sha256 = map.get("UPDATE_SHA256").cloned().unwrap_or_default();
         let default_backup = self.actual_dir.join("backup");
@@ -304,16 +371,19 @@ impl Config {
         if self.backup_dir_is_default {
             self.backup_dir = dir.join("backup");
         }
+        if self.trash_dir_is_default {
+            self.trash_dir = dir.join(".trash");
+        }
         self.input_file = None;
     }
 
     pub fn set_input_file(&mut self, file: &Path) {
         self.input_file = Some(file.to_path_buf());
+        let parent = file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         if self.backup_dir_is_default {
-            let parent = file
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
             self.backup_dir = parent.join("backup");
         }
     }
@@ -328,7 +398,15 @@ impl Config {
             "OUTPUT_EXTENSION" => self.output_extension = value.to_string(),
             "FFMPEG_LOG_LEVEL" => self.ffmpeg_log_level = value.to_string(),
             "QUALITY_ARGS" => {
-                self.quality_args = value.split_whitespace().map(ToString::to_string).collect();
+                // Explicit QUALITY_ARGS (for example from web settings/local.conf)
+                // take precedence over a plugin default.
+                if self
+                    .values
+                    .get("QUALITY_ARGS")
+                    .is_none_or(|value| value.trim().is_empty())
+                {
+                    self.quality_args = value.split_whitespace().map(ToString::to_string).collect();
+                }
             }
             _ => return Err(format!("Unsupported plugin setting: {key}")),
         }

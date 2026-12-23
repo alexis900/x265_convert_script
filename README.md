@@ -149,6 +149,51 @@ target/release/convert_x265 --list-plugins
 target/release/convert_x265 --plugin nvenc --input video.mkv
 ```
 
+## Integraciones con Sonarr, Radarr y Jellyfin
+
+Las credenciales viven en `config/local.conf` (ignorado por Git, no se sube al repo) y se superponen a `preferences.conf`:
+
+```ini
+SONARR_URL="http://127.0.0.1:8989"
+SONARR_API_KEY="..."
+RADARR_URL="http://127.0.0.1:7878"
+RADARR_API_KEY="..."
+JELLYFIN_URL="http://127.0.0.1:8096"
+JELLYFIN_API_KEY="..."
+QBITTORRENT_URL="http://127.0.0.1:8080"
+```
+
+- Tras convertir archivos, el conversor lanza `RescanSeries`/`RescanMovie` en Sonarr/Radarr y `Library/Refresh` en Jellyfin para actualizar rutas y extensiones (por ejemplo `.mp4`/`.avi` → `.mkv`).
+- También se ejecuta al terminar cada lote o una conversión lanzada por webhook.
+- La sección **Estado del sistema** de la web llama a `/health`: FFmpeg/FFprobe, NVENC, lectura de biblioteca, permisos de backup/papelera/logs, disco, estado de Sonarr/Radarr/Jellyfin/qBittorrent y sesiones reproduciendo en Jellyfin.
+
+## Papelera de reciclaje
+
+Los originales reemplazados y las salidas obsoletas ya no se borran directamente: se mueven a `TRASH_DIR` (por defecto `ACTUAL_DIR/.trash`) con retención `TRASH_RETENTION_DAYS` (7 días). La limpieza automática purga la papelera caducada y solo mueve salidas obsoletas de doble token si el archivo fuente sigue existiendo.
+
+## Controles web
+
+La web incluye botones para **pausar/reanudar la cola**, **detener la conversión actual** y guardar **preset/CRF de x265 y preset/CQ de NVENC** en `config/local.conf`. Todas las acciones de control piden el token del webhook y usan los endpoints `POST /control/pause`, `/control/resume`, `/control/stop` y `/control/settings`; `GET /settings` devuelve los valores actuales. El estado pausado se refleja en `/health`.
+
+## Modo vigilancia de carpetas
+
+```console
+convert_x265 --watch --watch-stable 5 --input /ruta/a/videos --ext mkv,mp4 --min-size 50MB
+```
+
+Con `--watch` el conversor no termina cuando no quedan pendientes: vuelve a escanear cada `SLEEP_TIME`. `--watch-stable` (o `WATCH_STABLE_SECONDS`) espera a que el archivo deje de modificarse antes de procesarlo, evitando conversiones de descargas a medias.
+
+## Releases automáticos
+
+El workflow `.github/workflows/release.yml` se dispara con tags `v*` (o manualmente como artefacto):
+
+- ejecuta `fmt`, `clippy` y tests;
+- compila `convert_x265`, `check_x265` y `status_server`;
+- genera el `.deb`;
+- publica binarios, `.deb`, `SHA256SUMS` y un manifiesto `version` con `UPDATE_URL`/`UPDATE_SHA256` en GitHub Releases para el auto-update.
+
+Para publicar una versión: `git tag v0.1.0 && git push origin v0.1.0`.
+
 ## Validación, robustez y señales
 
 - Antes de convertir se valida lectura del archivo, escritura en salida/backup y espacio libre (`MIN_FREE_SPACE_MB`).

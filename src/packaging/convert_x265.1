@@ -1,4 +1,4 @@
-.TH CONVERT_X265 1 "2026-12-23" "0.0.17" "User Commands"
+.TH CONVERT_X265 1 "2026-12-23" "0.1.0" "User Commands"
 .SH NAME
 convert_x265 \- convert video files to H.265 (HEVC) or change their container.
 
@@ -46,6 +46,12 @@ the CRF is selected from resolution and bitrate metadata.
 .TP
 .B --parallel N
 Run between 1 and 8 simultaneous conversions (also PARALLEL in preferences.conf).
+.TP
+.B --watch
+Keep watching the input directory for new files instead of exiting when empty.
+.TP
+.B --watch-stable SECONDS
+Skip files modified less than SECONDS ago (also WATCH_STABLE_SECONDS).
 .TP
 .B --max-cpu PERCENT
 Pause ffmpeg while aggregate CPU usage exceeds this percentage (0 disables it).
@@ -137,8 +143,14 @@ Completion/failure notifications through a webhook/ntfy endpoint or Telegram.
 .B AUTO_UPDATE_CHECK, UPDATE_URL, UPDATE_SHA256
 Update notification on startup and signed-by-checksum update source.
 .TP
-.B AUTO_CLEANUP_ORPHANS, CLEANUP_OLD_DAYS
-Automatic cleanup of orphan backups, old .old files, temp dirs and obsolete outputs.
+.B AUTO_CLEANUP_ORPHANS, CLEANUP_OLD_DAYS, TRASH_DIR, TRASH_RETENTION_DAYS
+Automatic cleanup and recycle-bin retention for replaced originals and obsolete outputs.
+.TP
+.B CONTROL_DIR, WATCH_STABLE_SECONDS
+Web control flag directory and watch-mode file stability delay.
+.TP
+.B SONARR_*, RADARR_*, JELLYFIN_*, QBITTORRENT_URL
+Optional integrations (credentials in untracked config/local.conf) for rescans, library refresh, health checks and HTPC playback status.
 
 .SH FILES
 .TP

@@ -1,6 +1,6 @@
 [package]
 name = "x265-convert-script"
-version = "0.0.17"
+version = "0.1.0"
 edition = "2021"
 description = "Convert video files to H265 (HEVC) or change their container"
 license = "MIT"

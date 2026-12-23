@@ -1,5 +1,3 @@
-//! status_server binary: HTTP API and web UI for live conversion status.
-
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -10,10 +8,14 @@ use std::process::Command;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use x265_convert_script::hooks::{self, HookConfig};
-use x265_convert_script::http_util;
-use x265_convert_script::progress::{self, Progress};
-use x265_convert_script::status_options::{self, Options};
-use x265_convert_script::{ffmpeg, history, stats, xattrs};
+use x265_convert_script::{
+    config::Config,
+    control_api, ffmpeg, health, history, http_util, paths,
+    progress::{self, Progress},
+    stats,
+    status_options::{self, Options},
+    xattrs,
+};
 
 static CODEC_CACHE: LazyLock<Mutex<HashMap<PathBuf, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -97,6 +99,31 @@ fn handle_connection(
     let watch_dir = options.watch_dir.as_path();
     let status_file = options.status_file.as_path();
     let converter_log = options.converter_log.as_path();
+
+    if method == "GET" && path == "/health" {
+        let cfg = Config::load(&paths::share_path()).ok();
+        let body = health::build_health_json(watch_dir, status_file, converter_log, cfg.as_ref());
+        return http_util::write_response(
+            &mut stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            &body,
+        );
+    }
+    if let Some((code, body)) = control_api::handle(
+        method,
+        path,
+        &request.query,
+        &request.body,
+        &hook_config.token,
+    ) {
+        return http_util::write_response(
+            &mut stream,
+            status_text(code),
+            "application/json; charset=utf-8",
+            &body,
+        );
+    }
 
     if method == "POST" && path == "/retry" {
         let (code, body) =
@@ -427,7 +454,13 @@ fn walk_count(dir: &Path, queue: &mut QueueInfo, exclude: Option<&Path>) -> std:
         let path = entry.path();
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
-            walk_count(&path, queue, exclude)?;
+            let dir_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            if dir_name != "backup" && dir_name != ".trash" {
+                walk_count(&path, queue, exclude)?;
+            }
         } else if file_type.is_file() {
             if exclude.is_some_and(|skip| skip == path) {
                 continue;

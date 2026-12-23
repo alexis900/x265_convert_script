@@ -34,6 +34,8 @@ pub struct Cli {
     pub rollback_update: bool,
     pub verbose: bool,
     pub worker_slot: Option<usize>,
+    pub watch: bool,
+    pub watch_stable: Option<u64>,
 }
 
 /// Parse CLI arguments into [`Cli`], validating values and ranges.
@@ -156,6 +158,17 @@ where
             "--auto-update" => cli.auto_update = true,
             "--rollback-update" => cli.rollback_update = true,
             "--verbose" => cli.verbose = true,
+            "--watch" => cli.watch = true,
+            "--watch-stable" => {
+                let value = next_utf8(&mut iter, "--watch-stable")?;
+                cli.watch_stable = Some(parse_u64_arg("--watch-stable", &value)?);
+            }
+            text if text.starts_with("--watch-stable=") => {
+                cli.watch_stable = Some(parse_u64_arg(
+                    "--watch-stable",
+                    &text["--watch-stable=".len()..],
+                )?);
+            }
             "--worker-slot" => {
                 let value = next_utf8(&mut iter, "--worker-slot")?;
                 cli.worker_slot = Some(parse_worker_slot(&value)?);
@@ -210,6 +223,12 @@ fn parse_log_level(value: &str) -> Result<LogLevel, String> {
     LogLevel::parse(value).ok_or_else(|| {
         format!("Invalid log level: {value}. Valid levels: DEBUG, INFO, WARNING, ERROR.")
     })
+}
+
+fn parse_u64_arg(name: &str, value: &str) -> Result<u64, String> {
+    value
+        .parse::<u64>()
+        .map_err(|_| format!("Invalid value for {name}: {value}"))
 }
 
 fn parse_worker_slot(value: &str) -> Result<usize, String> {
@@ -283,6 +302,8 @@ pub fn print_help(program: &str) {
     println!("  --auto-update                   Download and apply a newer verified release");
     println!("  --rollback-update               Restore the previous executable from .old backup");
     println!("  --verbose                       Enable DEBUG logging");
+    println!("  --watch                         Keep scanning for new files instead of exiting");
+    println!("  --watch-stable <seconds>        Wait until a new file is stable before converting");
     println!();
     println!("Examples:");
     println!("  {program} --input /path/to/videos --log-level DEBUG");

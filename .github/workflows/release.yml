@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install packaging and ffmpeg deps
+        run: sudo apt-get update -y && sudo apt-get install -y dpkg-dev ffmpeg
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --all-targets
+
+      - name: Build release binaries
+        run: cargo build --release
+
+      - name: Build DEB package
+        run: cargo run --release --bin package_deb
+
+      - name: Prepare release assets
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [ -z "${TAG}" ] || [ "${GITHUB_REF_TYPE}" != "tag" ]; then TAG="manual-${GITHUB_RUN_NUMBER}"; fi
+          mkdir -p dist
+          cp target/release/convert_x265 target/release/check_x265 target/release/status_server dist/
+          cp target/deb/*.deb dist/
+          VERSION="$(sed -n 's/^VERSION=//p' src/version | head -1 | tr -d '\"')"
+          CHANNEL="$(sed -n 's/^CHANNEL=//p' src/version | head -1 | tr -d '\"')"
+          BINARY_SHA="$(sha256sum dist/convert_x265 | awk '{print $1}')"
+          cat > dist/version <<EOF
+          VERSION=${VERSION}
+          CHANNEL=${CHANNEL}
+          UPDATE_URL=https://github.com/alexis900/x265_convert_script/releases/download/${TAG}/convert_x265
+          UPDATE_SHA256=${BINARY_SHA}
+          EOF
+          (cd dist && sha256sum convert_x265 check_x265 status_server *.deb version > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/* --title "${GITHUB_REF_NAME}" --generate-notes --verify-tag

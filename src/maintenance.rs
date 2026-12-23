@@ -13,12 +13,18 @@ pub struct CleanupReport {
     pub stale_outputs: u64,
     pub old_files: u64,
     pub temp_dirs: u64,
+    pub trash_expired: u64,
     pub bytes_freed: u64,
+    pub bytes_trashed: u64,
 }
 
 impl CleanupReport {
     pub fn total_removed(&self) -> u64 {
-        self.orphan_backups + self.stale_outputs + self.old_files + self.temp_dirs
+        self.orphan_backups
+            + self.stale_outputs
+            + self.old_files
+            + self.temp_dirs
+            + self.trash_expired
     }
 }
 
@@ -100,10 +106,10 @@ fn source_for_double_output(path: &Path) -> Option<PathBuf> {
     path.parent().map(|parent| parent.join(rebuilt.join(".")))
 }
 
-/// Remove malformed legacy generated outputs like `episode.h264.x265.mkv`,
-/// but only when their source file still exists (never delete the only copy).
-pub fn cleanup_stale_outputs(root: &Path, min_age_secs: u64) -> (u64, u64) {
-    fn walk(dir: &Path, min_age: u64, removed: &mut u64, bytes: &mut u64) {
+/// Move malformed legacy generated outputs like `episode.h264.x265.mkv` to trash,
+/// but only when their source file still exists (never touch the only copy).
+pub fn cleanup_stale_outputs(root: &Path, min_age_secs: u64, trash_dir: &Path) -> (u64, u64) {
+    fn walk(dir: &Path, min_age: u64, trash_dir: &Path, removed: &mut u64, bytes: &mut u64) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -113,8 +119,8 @@ pub fn cleanup_stale_outputs(root: &Path, min_age_secs: u64) -> (u64, u64) {
                 continue;
             };
             if file_type.is_dir() {
-                if entry.file_name() != "backup" {
-                    walk(&path, min_age, removed, bytes);
+                if entry.file_name() != "backup" && entry.file_name() != ".trash" {
+                    walk(&path, min_age, trash_dir, removed, bytes);
                 }
             } else if file_type.is_file() {
                 let name = entry.file_name().to_string_lossy().into_owned();
@@ -133,7 +139,7 @@ pub fn cleanup_stale_outputs(root: &Path, min_age_secs: u64) -> (u64, u64) {
                 if age_secs(metadata.modified().unwrap_or(SystemTime::now())) < min_age {
                     continue;
                 }
-                if fs::remove_file(&path).is_ok() {
+                if crate::trash::move_to_trash_dir(trash_dir, &path).is_ok() {
                     *removed += 1;
                     *bytes += metadata.len();
                 }
@@ -142,7 +148,7 @@ pub fn cleanup_stale_outputs(root: &Path, min_age_secs: u64) -> (u64, u64) {
     }
     let mut removed = 0;
     let mut bytes = 0;
-    walk(root, min_age_secs, &mut removed, &mut bytes);
+    walk(root, min_age_secs, trash_dir, &mut removed, &mut bytes);
     (removed, bytes)
 }
 
@@ -267,17 +273,21 @@ pub fn cleanup_all(cfg: &Config, include_library: bool) -> CleanupReport {
     report.bytes_freed += bytes;
 
     if include_library && !cfg.actual_dir.as_os_str().is_empty() {
-        let (count, bytes) = cleanup_stale_outputs(&cfg.actual_dir, 3_600);
+        let (count, bytes) = cleanup_stale_outputs(&cfg.actual_dir, 3_600, &cfg.trash_dir);
         report.stale_outputs += count;
-        report.bytes_freed += bytes;
+        report.bytes_trashed += bytes;
     }
+    let (count, bytes) = crate::trash::cleanup_trash(cfg);
+    report.trash_expired += count;
+    report.bytes_freed += bytes;
     if report.total_removed() > 0 {
         logging::info(format!(
-            "Maintenance cleanup: {} backups huérfanos, {} salidas obsoletas, {} .old, {} temporales ({} bytes liberados)",
+            "Maintenance cleanup: {} backups huérfanos, {} salidas a papelera, {} .old, {} temporales, {} caducados de papelera ({} bytes liberados)",
             report.orphan_backups,
             report.stale_outputs,
             report.old_files,
             report.temp_dirs,
+            report.trash_expired,
             report.bytes_freed
         ));
     }
@@ -287,12 +297,14 @@ pub fn cleanup_all(cfg: &Config, include_library: bool) -> CleanupReport {
 /// Format a report for CLI output.
 pub fn report_summary(report: &CleanupReport) -> String {
     format!(
-        "orphan_backups={} stale_outputs={} old_files={} temp_dirs={} bytes_freed={}",
+        "orphan_backups={} stale_outputs={} old_files={} temp_dirs={} trash_expired={} bytes_freed={} bytes_trashed={}",
         report.orphan_backups,
         report.stale_outputs,
         report.old_files,
         report.temp_dirs,
-        report.bytes_freed
+        report.trash_expired,
+        report.bytes_freed,
+        report.bytes_trashed
     )
 }
 
@@ -363,11 +375,17 @@ mod tests {
         backdate(&only_copy, 7200);
         let fresh = root.join("fresh.h264.x265.mkv");
         fs::write(&fresh, b"new").unwrap();
-        let (removed, _) = cleanup_stale_outputs(&root, 3600);
+        let trash = root.join("trash");
+        let (removed, moved_bytes) = cleanup_stale_outputs(&root, 3600, &trash);
         assert_eq!(removed, 1);
+        assert_eq!(moved_bytes, 6);
         assert!(!stale.exists());
         assert!(fresh.exists());
         assert!(only_copy.exists());
+        assert!(fs::read_dir(&trash)
+            .unwrap()
+            .flatten()
+            .any(|e| e.path().is_file()));
         let old = root.join("app.log.old");
         fs::write(&old, b"log").unwrap();
         backdate(&old, 8 * 86_400);
@@ -406,9 +424,11 @@ mod tests {
             stale_outputs: 2,
             old_files: 3,
             temp_dirs: 4,
-            bytes_freed: 5,
+            trash_expired: 5,
+            bytes_freed: 6,
+            bytes_trashed: 7,
         };
-        assert_eq!(report.total_removed(), 10);
+        assert_eq!(report.total_removed(), 15);
         assert!(report_summary(&report).contains("temp_dirs=4"));
         assert_eq!(days(2), Duration::from_secs(172_800));
     }

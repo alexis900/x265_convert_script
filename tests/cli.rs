@@ -33,7 +33,7 @@ impl TempHome {
         fs::create_dir_all(root.join("src/profiles")).unwrap();
         fs::create_dir_all(&media).unwrap();
 
-        fs::write(root.join("src/version"), "VERSION=0.0.17\nCHANNEL=alpha\n").unwrap();
+        fs::write(root.join("src/version"), "VERSION=0.1.0\nCHANNEL=alpha\n").unwrap();
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         for entry in fs::read_dir(repo.join("src/profiles")).unwrap().flatten() {
             let path = entry.path();
@@ -42,9 +42,9 @@ impl TempHome {
             }
         }
         let remote_version = root.join("remote-version");
-        fs::write(&remote_version, "VERSION=0.0.17\nCHANNEL=alpha\n").unwrap();
+        fs::write(&remote_version, "VERSION=0.1.0\nCHANNEL=alpha\n").unwrap();
         let config = format!(
-            "ACTUAL_DIR=\"{}\"\nLOG_FILE=\"{}/logs/main.log\"\nFFMPEG_LOG_FILE=\"{}/logs/ffmpeg.log\"\nREMAINING_LOG=\"{}/logs/remaining.log\"\nOUTPUT_EXTENSION=\"mkv\"\nDEBUG={debug}\nCHECK_LATESTS_VERSION=\"file://{}\"\nPRESET=\"ultrafast\"\nCRF=30\nVIDEO_CODEC=\"libx265\"\nAUDIO_CODEC=\"copy\"\nSUBTITLE_CODEC=\"srt\"\nFFMPEG_LOG_LEVEL=\"error\"\nBACKUP_DIR=\"${{ACTUAL_DIR}}/backup\"\nLOG_LEVEL=\"DEBUG\"\nSLEEP_TIME=0\n",
+            "ACTUAL_DIR=\"{}\"\nLOG_FILE=\"{}/logs/main.log\"\nFFMPEG_LOG_FILE=\"{}/logs/ffmpeg.log\"\nREMAINING_LOG=\"{}/logs/remaining.log\"\nOUTPUT_EXTENSION=\"mkv\"\nDEBUG={debug}\nCHECK_LATESTS_VERSION=\"file://{}\"\nPRESET=\"ultrafast\"\nCRF=30\nVIDEO_CODEC=\"libx265\"\nAUDIO_CODEC=\"copy\"\nSUBTITLE_CODEC=\"srt\"\nFFMPEG_LOG_LEVEL=\"error\"\nBACKUP_DIR=\"${{ACTUAL_DIR}}/backup\"\nTRASH_DIR=\"${{ACTUAL_DIR}}/.trash\"\nLOG_LEVEL=\"DEBUG\"\nSLEEP_TIME=0\n",
             media.display(),
             root.display(),
             root.display(),
@@ -120,13 +120,13 @@ fn version_check_reports_available_latest_and_warning() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("A new version is available: 9.9.9-stable"));
-    assert!(stdout.contains("current: 0.0.17-alpha"));
+    assert!(stdout.contains("current: 0.1.0-alpha"));
 
-    fs::write(&home.remote_version, "VERSION=0.0.17\nCHANNEL=alpha\n").unwrap();
+    fs::write(&home.remote_version, "VERSION=0.1.0\nCHANNEL=alpha\n").unwrap();
     let output = home.run_convert(&["--version"]);
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout)
-        .contains("You are using the latest version: 0.0.17-alpha"));
+        .contains("You are using the latest version: 0.1.0-alpha"));
 
     fs::remove_file(&home.remote_version).unwrap();
     let output = home.run_convert(&["--version"]);

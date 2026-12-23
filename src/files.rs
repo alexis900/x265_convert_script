@@ -142,6 +142,14 @@ pub fn find_pending_files(actual_dir: &Path, cfg: &Config) -> Result<Vec<PathBuf
                 }
             }
         }
+        if cfg.watch_stable_seconds > 0 {
+            if let Ok(modified) = metadata.modified() {
+                let age = now.duration_since(modified).unwrap_or_default().as_secs();
+                if age < cfg.watch_stable_seconds {
+                    continue;
+                }
+            }
+        }
         candidates.push(file);
     }
 
@@ -244,6 +252,13 @@ fn collect_files_inner(
             continue;
         };
         if metadata.is_dir() {
+            let dir_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            if dir_name == "backup" || dir_name == ".trash" {
+                continue;
+            }
             collect_files_inner(&path, include, files, visited)?;
         } else if metadata.is_file() && is_supported_video_with_extensions(&path, include) {
             files.push(path);
@@ -260,6 +275,7 @@ pub fn process_directory(cfg: &Config, plugins: &mut PluginManager) -> Result<()
     }
 
     loop {
+        crate::controls::wait_if_paused(cfg);
         if let Some(signal) = crate::signals::triggered() {
             return Err(crate::signals::message(signal));
         }
@@ -270,6 +286,14 @@ pub fn process_directory(cfg: &Config, plugins: &mut PluginManager) -> Result<()
 
         let files = find_pending_files(&cfg.actual_dir, cfg)?;
         if files.is_empty() {
+            if cfg.watch_mode {
+                logging::info(format!(
+                    "No pending files. Watching {} for new files...",
+                    cfg.actual_dir.display()
+                ));
+                sleep_with_signal_check(cfg.sleep_time.max(1));
+                continue;
+            }
             logging::info("No files found to convert or change container. Exiting...");
             break;
         }
@@ -305,6 +329,7 @@ pub fn process_directory(cfg: &Config, plugins: &mut PluginManager) -> Result<()
                 if crate::signals::triggered().is_some() {
                     break;
                 }
+                crate::controls::wait_if_paused(cfg);
                 crate::cpu::wait_if_overloaded(cfg.max_cpu_percent);
                 if conversion::process_file(&file, cfg, plugins).is_err() {
                     failed_files.insert(file);
@@ -312,6 +337,7 @@ pub fn process_directory(cfg: &Config, plugins: &mut PluginManager) -> Result<()
             }
         }
 
+        crate::integrations::notify_library_changed(cfg);
         logging::info(format!(
             "Waiting {} seconds before the next iteration...",
             cfg.sleep_time
@@ -366,6 +392,7 @@ fn process_files_parallel(cfg: &Config, files: &[PathBuf]) -> Result<Vec<PathBuf
                     return;
                 }
                 loop {
+                    crate::controls::wait_if_paused(&worker_cfg);
                     if crate::signals::triggered().is_some() {
                         break;
                     }

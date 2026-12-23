@@ -395,6 +395,97 @@ const $ = (id) => document.getElementById(id);
       }
     }
 
+    function controlToken() {
+      let token = localStorage.getItem("x265RetryToken") || "";
+      token = prompt("Token de control:", token);
+      if (token === null) return null;
+      localStorage.setItem("x265RetryToken", token);
+      return token;
+    }
+
+    async function controlPost(path, body) {
+      const token = controlToken();
+      if (token === null) return;
+      const message = $("controlMsg");
+      message.textContent = "Enviando…";
+      try {
+        const response = await fetch(path + "?token=" + encodeURIComponent(token), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body || {}),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.ok === false) throw new Error(data.error || ("HTTP " + response.status));
+        if (path === "/control/stop") message.textContent = "Procesos detenidos: " + (data.stopped ?? 0);
+        else if (path === "/control/pause") message.textContent = "Cola pausada";
+        else if (path === "/control/resume") message.textContent = "Cola reanudada";
+        else message.textContent = "Ajustes guardados";
+        refreshHealth();
+      } catch (error) {
+        message.textContent = "Error: " + (error.message || error);
+      }
+    }
+
+    async function loadSettings() {
+      try {
+        const response = await fetch("settings", { cache: "no-store" });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (data.preset) $("setPreset").value = data.preset;
+        if (data.crf !== undefined) $("setCrf").value = data.crf;
+        if (data.nvenc_preset) $("setNvencPreset").value = data.nvenc_preset;
+        if (data.nvenc_cq !== undefined) $("setNvencCq").value = data.nvenc_cq;
+      } catch (error) { /* ignore */ }
+    }
+
+    function renderHealth(d) {
+      const box = $("health");
+      box.innerHTML = "";
+      const add = (title, kind, value, sub) => {
+        const item = document.createElement("div");
+        item.className = "health-item " + kind;
+        const k = document.createElement("div"); k.className = "k"; k.textContent = title;
+        const v = document.createElement("div"); v.className = "v"; v.textContent = value;
+        item.appendChild(k); item.appendChild(v);
+        if (sub) { const s = document.createElement("div"); s.className = "s"; s.textContent = sub; item.appendChild(s); }
+        box.appendChild(item);
+      };
+      add("FFmpeg", d.ffmpeg ? "ok" : "bad", d.ffmpeg ? "Disponible" : "Falta", d.ffmpeg_version || "");
+      add("FFprobe", d.ffprobe ? "ok" : "bad", d.ffprobe ? "Disponible" : "Falta", d.ffprobe_version || "");
+      add("NVENC", d.nvenc ? "ok" : "bad", d.nvenc ? "hevc_nvenc OK" : "No disponible", "");
+      add("Cola", d.paused ? "warn" : "ok", d.paused ? "Pausada" : "Activa", "");
+      add("Biblioteca", d.watch_readable ? "ok" : "bad", d.watch_readable ? "Lectura OK" : "Sin lectura", d.watch_dir || "");
+      add("Backup / Papelera", d.backup_writable && d.trash_writable ? "ok" : "bad",
+        d.backup_writable && d.trash_writable ? "Escritura OK" : "Revisar permisos", "");
+      add("Logs", d.log_writable ? "ok" : "bad", d.log_writable ? "Escritura OK" : "Sin escritura", "");
+      const disk = d.disk;
+      add("Disco", disk ? "ok" : "warn", disk ? formatSize(disk.free_bytes) + " libres" : "Sin datos",
+        disk ? Number(disk.used_percent || 0).toFixed(1).replace(".", ",") + "% usado" : "");
+      const services = d.services || {};
+      for (const name of ["sonarr", "radarr", "jellyfin", "qbittorrent"]) {
+        const service = services[name] || {};
+        const label = { sonarr: "Sonarr", radarr: "Radarr", jellyfin: "Jellyfin", qbittorrent: "qBittorrent" }[name];
+        if (!service.configured) add(label, "warn", "No configurado", "");
+        else {
+          const extra = name === "jellyfin" && typeof d.jellyfin_playing === "number"
+            ? " · " + d.jellyfin_playing + " reproduciendo" : "";
+          add(label, service.ok ? "ok" : "bad", service.ok ? "Conectado" : "Error", (service.detail || "") + extra);
+        }
+      }
+    }
+
+    async function refreshHealth() {
+      try {
+        const response = await fetch("health", { cache: "no-store" });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        renderHealth(await response.json());
+      } catch (error) {
+        $("health").innerHTML = '<div class="history-empty">No se pudo cargar el diagnóstico.</div>';
+      } finally {
+        setTimeout(refreshHealth, 10000);
+      }
+    }
+
     async function tick() {
       try {
         const response = await fetch("status", { cache: "no-store" });
@@ -415,5 +506,21 @@ const $ = (id) => document.getElementById(id);
     $("historySearch").addEventListener("input", applyHistoryFilters);
     $("historyTitle").addEventListener("change", applyHistoryFilters);
     $("historyStatus").addEventListener("change", applyHistoryFilters);
+    $("btnPause").addEventListener("click", () => controlPost("/control/pause", {}));
+    $("btnResume").addEventListener("click", () => controlPost("/control/resume", {}));
+    $("btnStop").addEventListener("click", () => {
+      if (confirm("¿Detener la conversión actual?")) controlPost("/control/stop", {});
+    });
+    $("settingsForm").addEventListener("submit", (event) => {
+      event.preventDefault();
+      controlPost("/control/settings", {
+        preset: $("setPreset").value,
+        crf: $("setCrf").value,
+        nvenc_preset: $("setNvencPreset").value,
+        nvenc_cq: $("setNvencCq").value,
+      });
+    });
+    loadSettings();
+    refreshHealth();
     refreshHistory();
     refreshLogs();

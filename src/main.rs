@@ -85,6 +85,15 @@ fn run() -> Result<(), String> {
     if let Some(slot) = cli.worker_slot {
         cfg.worker_slot = slot;
     }
+    if cli.watch {
+        cfg.watch_mode = true;
+        if cli.watch_stable.is_none() && cfg.watch_stable_seconds == 0 {
+            cfg.watch_stable_seconds = 5;
+        }
+    }
+    if let Some(stable) = cli.watch_stable {
+        cfg.watch_stable_seconds = stable;
+    }
 
     if cli.help {
         args::print_help(&program);
@@ -203,6 +212,7 @@ fn run() -> Result<(), String> {
             }
             return Err(String::new());
         }
+        x265_convert_script::integrations::notify_library_changed(&cfg);
         x265_convert_script::notify::send_completion(
             &cfg,
             &format!("File converted: {}", file.display()),

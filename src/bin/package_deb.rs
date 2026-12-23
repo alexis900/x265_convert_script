@@ -46,7 +46,7 @@ fn run() -> Result<(), String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root.join("target"));
     let release_dir = target_dir.join("release");
-    for binary in ["convert_x265", "check_x265"] {
+    for binary in ["convert_x265", "check_x265", "status_server"] {
         if !release_dir.join(binary).is_file() {
             return Err(format!(
                 "Missing release binary {}; run `cargo build --release` first.",
@@ -81,7 +81,7 @@ fn run() -> Result<(), String> {
             .map_err(|error| format!("Could not create {}: {error}", dir.display()))?;
     }
 
-    for binary in ["convert_x265", "check_x265"] {
+    for binary in ["convert_x265", "check_x265", "status_server"] {
         let destination = bin_dir.join(binary);
         fs::copy(release_dir.join(binary), &destination)
             .map_err(|error| format!("Could not copy {binary}: {error}"))?;
