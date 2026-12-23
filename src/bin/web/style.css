@@ -24,6 +24,11 @@
       color: var(--text);
       padding: max(18px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
     }
+    .wrap {
+      width: min(760px, 100%);
+      margin-left: auto;
+      margin-right: auto;
+    }
     main {
       width: min(720px, 100%);
       margin: 0 auto;
@@ -309,4 +314,28 @@
       .file, .subline { text-align: left; }
       .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .log { grid-column: 1 / -1; }
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 0 0 16px;
+    }
+    .tabs a {
+      padding: 8px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, .72);
+      color: var(--muted);
+      text-decoration: none;
+      font-size: .78rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .tabs a:hover { color: var(--text); border-color: rgba(148, 163, 184, .4); }
+    .tabs a.active {
+      background: rgba(34, 197, 94, .16);
+      border-color: rgba(34, 197, 94, .45);
+      color: #bbf7d0;
     }

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>Ajustes · X265</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="settings">
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>X265 Convert</h1>
+        <p>Calidad de codificación x265 / NVENC</p>
+      </div>
+      
+    </header>
+    <nav class="tabs">
+      <a href="./" data-nav="queue">Cola</a>
+      <a href="historial" data-nav="history">Historial</a>
+      <a href="estadisticas" data-nav="stats">Estadísticas</a>
+      <a href="controles" data-nav="controls">Controles</a>
+      <a href="salud" data-nav="health">Salud</a>
+      <a href="registros" data-nav="logs">Registros</a>
+      <a href="ajustes" data-nav="settings">Ajustes</a>
+    </nav>
+    <section class="wrap">
+      <div class="control-panel">
+        <form id="settingsForm" class="settings-form">
+          <label>Preset x265
+            <select id="setPreset">
+              <option value="auto">auto</option><option value="ultrafast">ultrafast</option>
+              <option value="superfast">superfast</option><option value="veryfast">veryfast</option>
+              <option value="faster">faster</option><option value="fast">fast</option>
+              <option value="medium">medium</option><option value="slow">slow</option>
+              <option value="slower">slower</option><option value="veryslow">veryslow</option>
+            </select>
+          </label>
+          <label>CRF <input id="setCrf" type="number" min="0" max="51" value="22"></label>
+          <label>Preset NVENC
+            <select id="setNvencPreset">
+              <option>p1</option><option>p2</option><option>p3</option><option>p4</option>
+              <option>p5</option><option>p6</option><option>p7</option>
+            </select>
+          </label>
+          <label>CQ NVENC <input id="setNvencCq" type="number" min="0" max="51" value="23"></label>
+          <button class="ctrl-btn" type="submit">Guardar ajustes</button>
+        </form>
+        <div id="controlMsg" class="control-msg"></div>
+      </div>
+    </section>
+  </div>
+  <script src="common.js"></script>
+  <script src="controls.js"></script>
+</body>
+</html>

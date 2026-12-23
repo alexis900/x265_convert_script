@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>Estadísticas · X265</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="stats">
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>X265 Convert</h1>
+        <p>Ahorro acumulado y métricas del sistema</p>
+      </div>
+      
+    </header>
+    <nav class="tabs">
+      <a href="./" data-nav="queue">Cola</a>
+      <a href="historial" data-nav="history">Historial</a>
+      <a href="estadisticas" data-nav="stats">Estadísticas</a>
+      <a href="controles" data-nav="controls">Controles</a>
+      <a href="salud" data-nav="health">Salud</a>
+      <a href="registros" data-nav="logs">Registros</a>
+      <a href="ajustes" data-nav="settings">Ajustes</a>
+    </nav>
+    <section class="wrap">
+      <div class="stats-grid">
+        <div class="stat"><div class="k">Convertidos</div><div id="statOk" class="v good">—</div><div id="statFail" class="s">—</div></div>
+        <div class="stat"><div class="k">Contenedor convertido</div><div id="statContainer" class="v">—</div><div id="statContainerSize" class="s">—</div></div>
+        <div class="stat"><div class="k">Original total</div><div id="statInput" class="v">—</div><div id="statOutput" class="s">Final: —</div></div>
+        <div class="stat"><div class="k">Ahorrado</div><div id="statSaved" class="v good">—</div><div id="statSavedPct" class="s">—</div></div>
+        <div class="stat"><div class="k">Tiempo medio</div><div id="statAvg" class="v">—</div><div id="statTotal" class="s">—</div></div>
+        <div class="stat"><div class="k">GPU</div><div id="statGpu" class="v">—</div><div id="statVram" class="s">—</div></div>
+        <div class="stat"><div class="k">CPU</div><div id="statCpu" class="v">—</div><div id="statLoad" class="s">—</div></div>
+        <div class="stat"><div class="k">Cola</div><div id="statQueue" class="v">—</div><div id="statPending" class="s">—</div></div>
+        <div class="stat"><div class="k">Temperatura GPU</div><div id="statTemp" class="v">—</div><div id="statFan" class="s">—</div></div>
+        <div class="stat"><div class="k">Disco /mnt/4TB</div><div id="statDiskFree" class="v">—</div><div id="statDiskTotal" class="s">—</div></div>
+      </div>
+      <div class="charts">
+        <div class="chart-card"><div class="chart-head"><span>GPU</span><strong id="chartGpuValue">—</strong></div>
+          <svg id="chartGpu" class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline stroke="#60a5fa" points="0,30 100,30"></polyline></svg></div>
+        <div class="chart-card"><div class="chart-head"><span>CPU</span><strong id="chartCpuValue">—</strong></div>
+          <svg id="chartCpu" class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline stroke="#fbbf24" points="0,30 100,30"></polyline></svg></div>
+        <div class="chart-card saved-chart"><div class="chart-head"><span>Ahorro acumulado</span><strong id="chartSavedValue">—</strong></div>
+          <svg id="chartSaved" class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline stroke="#a78bfa" points="0,30 100,30"></polyline></svg></div>
+      </div>
+      <h3 class="subhead">Ahorro por serie / película</h3>
+      <div id="titleSavings" class="saved-list"><div class="history-empty">Cargando…</div></div>
+    </section>
+  </div>
+  <script src="common.js"></script>
+  <script src="stats.js"></script>
+</body>
+</html>

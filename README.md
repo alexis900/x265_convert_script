@@ -261,11 +261,12 @@ El handler procesa el evento `Download` (importación completada), ignora `Test`
 
 ## Web de estado
 
-`status_server` expone:
+`status_server` expone una web multipágina embebida en Rust puro (sin Node ni Deno):
 
-- `/` interfaz web (estado, trabajos activos por worker, cola, peso original/previsto/actual, ETA, velocidad, historial, estadísticas, logs).
-- `/status`, `/history`, `/logs`, `/stats` API JSON.
-- `/style.css`, `/app.js`.
+- Páginas independientes: `/` (cola), `/historial`, `/estadisticas`, `/controles`, `/salud`, `/registros` y `/ajustes`, con navegación común.
+- API JSON: `/status`, `/history`, `/history.csv`, `/logs`, `/stats`, `/health`, `/settings`, `/control/*`, `/retry` y `/hooks/sonarr|radarr`.
+- Tiempo real por **SSE** (`GET /events?topics=status|stats|logs|history|health`): las páginas reciben los cambios sin polling y el navegador reconecta automáticamente.
+- Assets estáticos compartidos: `/style.css`, `/common.js`, `/status.js`, `/history.js`, `/stats.js`, `/controls.js`, `/health.js` y `/logs.js`, servidos desde `src/bin/web/` mediante `include_str!`.
 
 ```console
 status_server --bind 0.0.0.0:8099 --watch-dir /mnt/4TB/Multimedia --converter-log ~/.cache/x265_convert/converter-nvenc.log

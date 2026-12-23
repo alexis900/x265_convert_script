@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>Historial · X265</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="history">
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>X265 Convert</h1>
+        <p>Conversiones, contenedores y fallos</p>
+      </div>
+      
+    </header>
+    <nav class="tabs">
+      <a href="./" data-nav="queue">Cola</a>
+      <a href="historial" data-nav="history">Historial</a>
+      <a href="estadisticas" data-nav="stats">Estadísticas</a>
+      <a href="controles" data-nav="controls">Controles</a>
+      <a href="salud" data-nav="health">Salud</a>
+      <a href="registros" data-nav="logs">Registros</a>
+      <a href="ajustes" data-nav="settings">Ajustes</a>
+    </nav>
+    <section class="wrap">
+      <div class="history-controls">
+        <input id="historySearch" type="search" placeholder="Buscar serie, episodio, archivo…" autocomplete="off">
+        <select id="historyTitle"><option value="">Todas las series / películas</option></select>
+        <select id="historyStatus">
+          <option value="">Todos los estados</option>
+          <option value="ok">Completados</option>
+          <option value="container">Contenedor convertido</option>
+          <option value="failed">Fallidos</option>
+        </select>
+        <a id="historyExport" class="history-export" href="history.csv" download="x265-history.csv">Exportar CSV</a>
+      </div>
+      <div id="history" class="history-list"><div class="history-empty">Cargando historial…</div></div>
+    </section>
+  </div>
+  <script src="common.js"></script>
+  <script src="history.js"></script>
+</body>
+</html>
