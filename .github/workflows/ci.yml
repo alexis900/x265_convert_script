@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag/label for the artifacts (defaults to current ref)"
+        required: false
+        type: string
 
 jobs:
   build:
@@ -87,6 +93,16 @@ jobs:
       - name: Build release binaries
         run: cargo build --release
 
+      - name: Compute artifact label
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          label="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          label="${label//\//-}"
+          label="${label// /-}"
+          echo "label=${label}" >> "$GITHUB_OUTPUT"
+
       - name: Build deb package
         run: cargo run --release --bin package_deb
 
@@ -96,11 +112,11 @@ jobs:
       - name: Upload deb package
         uses: actions/upload-artifact@v7
         with:
-          name: deb-package
+          name: deb-package-${{ steps.meta.outputs.label }}
           path: target/deb/*.deb
 
       - name: Upload rpm package
         uses: actions/upload-artifact@v7
         with:
-          name: rpm-package
+          name: rpm-package-${{ steps.meta.outputs.label }}
           path: target/rpm/*.rpm

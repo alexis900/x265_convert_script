@@ -3,8 +3,15 @@ name: Build RPM Package
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag/label for the artifact (defaults to current ref)"
+        required: false
+        type: string
 
 jobs:
   build-rpm-package:
@@ -39,6 +46,16 @@ jobs:
       - name: Install packaging and ffmpeg deps
         run: sudo apt-get update && sudo apt-get install -y rpm ffmpeg
 
+      - name: Compute artifact label
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          label="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          label="${label//\//-}"
+          label="${label// /-}"
+          echo "label=${label}" >> "$GITHUB_OUTPUT"
+
       - name: Build release binaries
         run: cargo build --release
 
@@ -48,5 +65,5 @@ jobs:
       - name: Upload RPM package
         uses: actions/upload-artifact@v7
         with:
-          name: rpm-package
+          name: rpm-package-${{ steps.meta.outputs.label }}
           path: target/rpm/*.rpm

@@ -197,6 +197,8 @@ El workflow `.github/workflows/release.yml` se dispara con tags `v*` (o manualme
 
 Para publicar una versión: `git tag v0.1.0 && git push origin v0.1.0`.
 
+Los artifacts de CI y de los workflows de paquetes incluyen la etiqueta en el nombre (`deb-package-v0.1.0`, `rpm-package-v0.1.0`, `release-assets-v0.1.0`). También se pueden lanzar manualmente con `workflow_dispatch` indicando `tag` para etiquetar los artifacts sin crear un tag todavía.
+
 ## Validación, robustez y señales
 
 - Antes de convertir se valida lectura del archivo, escritura en salida/backup y espacio libre (`MIN_FREE_SPACE_MB`).
