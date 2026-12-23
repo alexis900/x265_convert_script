@@ -83,41 +83,21 @@ pub fn progress_files(main_progress_file: &Path) -> Vec<(usize, PathBuf)> {
     result
 }
 
-/// Pick the most recently modified worker progress file.
+/// Pick the most recently modified progress file (main or worker slot).
 pub fn latest_progress_file(main_progress_file: &Path) -> PathBuf {
-    let Some(parent) = main_progress_file.parent() else {
+    let files = progress_files(main_progress_file);
+    if files.is_empty() {
         return main_progress_file.to_path_buf();
-    };
-    let Some(main_name) = main_progress_file
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-    else {
-        return main_progress_file.to_path_buf();
-    };
-    let prefix = format!("{main_name}.");
+    }
     let mut best = main_progress_file.to_path_buf();
-    let mut best_time = std::time::UNIX_EPOCH;
-    if let Ok(entries) = fs::read_dir(parent) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-            else {
-                continue;
-            };
-            if name != main_name && !name.starts_with(&prefix) {
-                continue;
-            }
-            let modified = entry
-                .metadata()
-                .ok()
-                .and_then(|meta| meta.modified().ok())
-                .unwrap_or(std::time::UNIX_EPOCH);
-            if modified >= best_time {
-                best_time = modified;
-                best = path;
-            }
+    let mut best_time = None;
+    for (_slot, path) in files {
+        let modified = fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        if best_time.is_none_or(|current| modified > current) {
+            best = path;
+            best_time = Some(modified);
         }
     }
     best
@@ -468,10 +448,26 @@ mod tests {
         let worker = dir.join("main.log.progress.1");
         fs::write(&main, "10% /a.mkv (speed=1x)\n").unwrap();
         fs::write(&worker, "20% /b.mkv (speed=2x)\n").unwrap();
+        let older = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let newer = older + std::time::Duration::from_secs(10);
+        let times = |path: &Path, modified: std::time::SystemTime| {
+            let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.set_times(
+                std::fs::FileTimes::new()
+                    .set_accessed(modified)
+                    .set_modified(modified),
+            )
+            .unwrap();
+        };
+        times(&main, older);
+        times(&worker, newer);
         assert_eq!(
             estimate_path_from_progress(&worker),
             dir.join("main.log.estimate.1")
         );
+        assert_eq!(latest_progress_file(&main), worker.clone());
+        times(&main, newer);
+        times(&worker, older);
         assert_eq!(latest_progress_file(&main), main.clone());
         let mut cfg = Config::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
         cfg.log_file = dir.join("main.log");
