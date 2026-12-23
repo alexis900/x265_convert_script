@@ -35,7 +35,8 @@ cargo build --release
 - `src/plugins.rs`: carga de plugins declarativos y hooks.
 - `src/history.rs`, `src/stats.rs`: historial TSV y estadísticas agregadas.
 - `src/notify.rs`: webhook/ntfy y Telegram.
-- `src/hooks.rs`, `src/http_util.rs`, `src/json.rs`, `src/lock.rs`, `src/status_options.rs`: webhooks Sonarr/Radarr, HTTP/JSON mínimo, bloqueo por archivo y opciones de `status_server`.
+- `src/maintenance.rs`: limpieza de backups huérfanos, `.old`, temporales y salidas obsoletas.
+- `src/hooks.rs`, `src/http_util.rs`, `src/json.rs`, `src/lock.rs`, `src/status_options.rs`: webhooks Sonarr/Radarr, reintentos, HTTP/JSON mínimo, bloqueo por archivo y opciones de `status_server`.
 - `src/update.rs`, `src/self_update.rs`, `src/sha256.rs`: comprobación, descarga, verificación, instalación y rollback.
 - `src/subtitles.rs`: inspección y filtrado por idioma de subtítulos.
 - `src/filters.rs`: parseo de tamaños, antigüedad y extensiones.

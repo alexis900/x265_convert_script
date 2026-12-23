@@ -137,7 +137,12 @@ fn run() -> Result<(), String> {
     }
 
     if cli.cleanup_temp_files {
+        let report = x265_convert_script::maintenance::cleanup_all(&cfg, true);
         backup::cleanup_temp_files(&cfg);
+        println!(
+            "{}",
+            x265_convert_script::maintenance::report_summary(&report)
+        );
         return Ok(());
     }
 

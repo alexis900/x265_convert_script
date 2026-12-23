@@ -53,6 +53,56 @@
     .worker-bar { height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 8px; }
     .worker-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--green); transition: width .4s ease; }
     .worker-bar > i.estimating { background: var(--amber); }
+    .history-controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .history-controls input, .history-controls select {
+      width: 100%;
+      min-width: 0;
+      background: rgba(15, 23, 42, .82);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      color: var(--text);
+      padding: 9px 11px;
+      font: inherit;
+      font-size: .8rem;
+    }
+    .history-controls input { grid-column: 1 / -1; }
+    .history-export {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: rgba(34, 197, 94, .14);
+      color: #bbf7d0;
+      text-decoration: none;
+      font-size: .78rem;
+      font-weight: 700;
+      padding: 9px 11px;
+      white-space: nowrap;
+    }
+    @media (min-width: 640px) {
+      .history-controls { grid-template-columns: 2fr 1.3fr 1fr auto; }
+      .history-controls input { grid-column: auto; }
+    }
+    .history-item.has-retry { grid-template-columns: 28px 1fr auto auto; }
+    .retry-btn {
+      background: rgba(248, 113, 113, .16);
+      border: 1px solid rgba(248, 113, 113, .4);
+      color: #fecaca;
+      border-radius: 10px;
+      padding: 7px 9px;
+      font: inherit;
+      font-size: .72rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .retry-btn:disabled { opacity: .6; cursor: default; }
     .history-list {
       display: grid;
       gap: 8px;

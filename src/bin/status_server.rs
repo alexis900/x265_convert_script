@@ -77,6 +77,7 @@ fn status_text(code: u16) -> &'static str {
         200 => "200 OK",
         400 => "400 Bad Request",
         401 => "401 Unauthorized",
+        403 => "403 Forbidden",
         404 => "404 Not Found",
         500 => "500 Internal Server Error",
         _ => "200 OK",
@@ -96,6 +97,17 @@ fn handle_connection(
     let watch_dir = options.watch_dir.as_path();
     let status_file = options.status_file.as_path();
     let converter_log = options.converter_log.as_path();
+
+    if method == "POST" && path == "/retry" {
+        let (code, body) =
+            hooks::handle_retry(hook_config, &request.query, &request.body, watch_dir);
+        return http_util::write_response(
+            &mut stream,
+            status_text(code),
+            "application/json; charset=utf-8",
+            &body,
+        );
+    }
 
     if method == "POST" && (path == "/hooks/sonarr" || path == "/hooks/radarr") {
         let kind = if path.ends_with("sonarr") {
@@ -123,6 +135,14 @@ fn handle_connection(
             "application/json; charset=utf-8",
             history::load_json_items(&history_file, 200),
         )
+    } else if method == "GET" && (path == "/history.csv" || path == "/api/history.csv") {
+        let history_file = history::history_path_from_progress(status_file);
+        return http_util::write_response(
+            &mut stream,
+            "200 OK",
+            "text/csv; charset=utf-8",
+            &history::load_csv(&history_file),
+        );
     } else if method == "GET" && (path == "/logs" || path == "/api/logs") {
         let lines = tail_log_lines(converter_log, 150);
         let json_lines: Vec<String> = lines

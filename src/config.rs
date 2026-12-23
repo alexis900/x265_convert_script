@@ -52,6 +52,8 @@ pub struct Config {
     pub telegram_chat_id: String,
     pub notify_on_completion: bool,
     pub auto_update_check: bool,
+    pub auto_cleanup_orphans: bool,
+    pub cleanup_old_days: u64,
     pub update_url: String,
     pub update_sha256: String,
     pub values: BTreeMap<String, String>,
@@ -113,6 +115,8 @@ impl Config {
             telegram_chat_id: String::new(),
             notify_on_completion: true,
             auto_update_check: false,
+            auto_cleanup_orphans: true,
+            cleanup_old_days: 7,
             update_url: String::new(),
             update_sha256: String::new(),
             values,
@@ -270,6 +274,15 @@ impl Config {
             .get("AUTO_UPDATE_CHECK")
             .map(|value| parse_flag(value, false))
             .unwrap_or(false);
+        self.auto_cleanup_orphans = map
+            .get("AUTO_CLEANUP_ORPHANS")
+            .map(|value| parse_flag(value, true))
+            .unwrap_or(true);
+        self.cleanup_old_days = map
+            .get("CLEANUP_OLD_DAYS")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(7)
+            .max(1);
         self.update_url = map.get("UPDATE_URL").cloned().unwrap_or_default();
         self.update_sha256 = map.get("UPDATE_SHA256").cloned().unwrap_or_default();
         let default_backup = self.actual_dir.join("backup");

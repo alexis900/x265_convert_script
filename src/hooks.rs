@@ -146,6 +146,75 @@ fn spawn_conversion(config: &HookConfig, input: &Path) -> Result<u32, String> {
     Ok(pid)
 }
 
+pub fn trigger_conversion(config: &HookConfig, input: &Path) -> Result<u32, String> {
+    spawn_conversion(config, input)
+}
+
+/// Validate the webhook/retry token from a query string.
+pub fn token_valid(config: &HookConfig, query: &str) -> bool {
+    authorized(config, query)
+}
+
+/// Handle `POST /retry`: clear skip/larger markers and re-run conversion.
+pub fn handle_retry(
+    config: &HookConfig,
+    query: &str,
+    body: &str,
+    watch_dir: &Path,
+) -> (u16, String) {
+    if !authorized(config, query) {
+        return (401, json_response(false, ",\"error\":\"unauthorized\""));
+    }
+    let payload = match json::parse(body) {
+        Ok(value) => value,
+        Err(error) => {
+            let message = format!("invalid JSON: {error}");
+            return (
+                400,
+                json_response(false, &format!(",\"error\":\"{}\"", json_escape(&message))),
+            );
+        }
+    };
+    let Some(input) = string_field(&payload, "input").filter(|value| !value.is_empty()) else {
+        return (
+            400,
+            json_response(false, ",\"error\":\"missing input path\""),
+        );
+    };
+    let path = PathBuf::from(input);
+    let allowed = match (path.canonicalize(), watch_dir.canonicalize()) {
+        (Ok(target), Ok(root)) => target.starts_with(&root),
+        _ => false,
+    };
+    if !allowed {
+        return (
+            403,
+            json_response(false, ",\"error\":\"path outside watch directory\""),
+        );
+    }
+    if !path.is_file() {
+        return (
+            404,
+            json_response(false, ",\"error\":\"input file not found\""),
+        );
+    }
+    let _ = crate::xattrs::clear_xattr_skip(&path);
+    let _ = crate::xattrs::clear_xattr_larger(&path);
+    match spawn_conversion(config, &path) {
+        Ok(pid) => (
+            200,
+            json_response(
+                true,
+                &format!(",\"path\":\"{}\",\"pid\":{pid}", json_escape(input)),
+            ),
+        ),
+        Err(error) => (
+            500,
+            json_response(false, &format!(",\"error\":\"{}\"", json_escape(&error))),
+        ),
+    }
+}
+
 fn json_response(accepted: bool, extra: &str) -> String {
     format!("{{\"accepted\":{accepted}{extra}}}")
 }
@@ -266,6 +335,34 @@ mod tests {
             map_path("/other/file.mkv", &config().map_paths),
             PathBuf::from("/other/file.mkv")
         );
+    }
+
+    #[test]
+    fn retry_validates_token_scope_and_clears_skip_marker() {
+        let cfg = config();
+        let dir = std::env::temp_dir().join(format!(
+            "x265-hook-retry-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("retry.h264.mkv");
+        std::fs::write(&file, b"x").unwrap();
+        let _ = crate::xattrs::mark_xattr_skip(&file);
+        let body = format!(r#"{{"input":"{}"}}"#, file.display());
+        let (status, _) = handle_retry(&cfg, "token=bad", &body, &dir);
+        assert_eq!(status, 401);
+        let outside = r#"{"input":"/etc/passwd"}"#;
+        let (status, _) = handle_retry(&cfg, "token=secret", outside, &dir);
+        assert_eq!(status, 403);
+        let (status, response_text) = handle_retry(&cfg, "token=secret", &body, &dir);
+        assert_eq!(status, 200, "response: {response_text}");
+        assert!(response_text.contains("accepted\":true"));
+        assert!(!crate::xattrs::check_xattr_skip(&file));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

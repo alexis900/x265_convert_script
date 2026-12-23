@@ -260,6 +260,33 @@ pub fn load_json_items(path: &Path, limit: usize) -> String {
     format!("{{\"items\":[{}]}}", items.join(","))
 }
 
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+/// Export all history entries as CSV.
+pub fn load_csv(path: &Path) -> String {
+    let mut out =
+        String::from("timestamp,status,elapsed_secs,input_size,output_size,input,output\n");
+    for entry in load(path) {
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{}\n",
+            entry.timestamp,
+            csv_field(&entry.status),
+            entry.elapsed_secs,
+            entry.input_size,
+            entry.output_size,
+            csv_field(&entry.input),
+            csv_field(&entry.output),
+        ));
+    }
+    out
+}
+
 /// Current Unix timestamp in seconds.
 pub fn unix_now() -> u64 {
     SystemTime::now()
@@ -341,6 +368,29 @@ mod tests {
             history_path_from_progress(&progress),
             dir.join("main.log.history")
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn exports_csv_with_escaped_fields() {
+        let dir = temp_dir();
+        let log_file = dir.join("main.log");
+        let entry = HistoryEntry {
+            timestamp: 10,
+            status: "container".to_string(),
+            elapsed_secs: 5,
+            input_size: 100,
+            output_size: 90,
+            input: "/tv/Show, \"Special\"/ep.mkv".to_string(),
+            output: "/tv/Show, \"Special\"/ep.x264.mkv".to_string(),
+        };
+        record(&log_file, &entry).unwrap();
+        let csv = load_csv(&history_path_from_log_file(&log_file));
+        assert!(
+            csv.starts_with("timestamp,status,elapsed_secs,input_size,output_size,input,output\n")
+        );
+        assert!(csv.contains("\"\"Special\"\""));
+        assert!(csv.contains(",container,5,100,90,"));
         fs::remove_dir_all(dir).unwrap();
     }
 

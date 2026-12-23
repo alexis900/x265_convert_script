@@ -255,6 +255,9 @@ fn collect_files_inner(
 /// Process all pending files with optional parallel workers until stable.
 pub fn process_directory(cfg: &Config, plugins: &mut PluginManager) -> Result<(), String> {
     let mut failed_files: HashSet<PathBuf> = HashSet::new();
+    if cfg.auto_cleanup_orphans {
+        crate::maintenance::cleanup_all(cfg, true);
+    }
 
     loop {
         if let Some(signal) = crate::signals::triggered() {

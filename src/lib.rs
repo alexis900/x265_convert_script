@@ -16,6 +16,7 @@ pub mod http_util;
 pub mod json;
 pub mod lock;
 pub mod logging;
+pub mod maintenance;
 pub mod media_util;
 pub mod notify;
 pub mod paths;

@@ -156,6 +156,10 @@ target/release/convert_x265 --plugin nvenc --input video.mkv
 - `SIGINT`/`SIGTERM`/`SIGHUP` se capturan: se termina `ffmpeg`, se elimina la salida parcial, se conserva el original sin marcar `skip`, se limpian temporales y se sale con 130/143.
 - Los errores de `ffmpeg` incluyen código de salida y stderr en el log.
 
+- **Historial avanzado**: filtros por serie/película, estado y búsqueda de texto, exportación CSV y botón **Reintentar** en fallidos (pide el token del webhook, limpia `user.skip`/`user.larger`, valida que el archivo esté dentro de `--watch-dir` y relanza la conversión).
+- **Limpieza automática**: al arrancar un lote (`AUTO_CLEANUP_ORPHANS=true`, por defecto) se eliminan backups huérfanos, `.old` antiguos (`CLEANUP_OLD_DAYS`, 7 días), temporales viejos y salidas obsoletas con doble token de códec siempre que exista el archivo fuente. `--cleanup-temp-files` ejecuta la limpieza completa y muestra el resumen.
+- **Historial avanzado**: filtros por serie/película, estado, búsqueda, exportación CSV y reintento de fallidos.
+
 ## Notificaciones
 
 ```ini

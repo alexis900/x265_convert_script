@@ -115,6 +115,17 @@
 
     <section class="wrap">
       <h2>Historial de conversiones</h2>
+      <div class="history-controls">
+        <input id="historySearch" type="search" placeholder="Buscar serie, episodio, archivo…" autocomplete="off">
+        <select id="historyTitle"><option value="">Todas las series / películas</option></select>
+        <select id="historyStatus">
+          <option value="">Todos los estados</option>
+          <option value="ok">Completados</option>
+          <option value="container">Contenedor convertido</option>
+          <option value="failed">Fallidos</option>
+        </select>
+        <a id="historyExport" class="history-export" href="history.csv" download="x265-history.csv">Exportar CSV</a>
+      </div>
       <div id="history" class="history-list"><div class="history-empty">Cargando historial…</div></div>
     </section>
 
