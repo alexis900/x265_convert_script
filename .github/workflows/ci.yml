@@ -11,6 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -19,6 +21,25 @@ jobs:
 
       - name: Install ffmpeg
         run: sudo apt-get update -y && sudo apt-get install -y ffmpeg
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build NeoUI from source
+        working-directory: vendor/neoui
+        run: npx --yes pnpm@11.25.0 install --frozen-lockfile && npx --yes pnpm@11.25.0 build
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build React frontend
+        working-directory: web
+        run: npm run build
 
       - name: Format check
         run: cargo fmt --all -- --check
@@ -35,12 +56,33 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build NeoUI from source
+        working-directory: vendor/neoui
+        run: npx --yes pnpm@11.25.0 install --frozen-lockfile && npx --yes pnpm@11.25.0 build
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build React frontend
+        working-directory: web
+        run: npm run build
+
       - name: Install packaging and ffmpeg deps
-        run: sudo apt-get update -y && sudo apt-get install -y dpkg-dev ffmpeg
+        run: sudo apt-get update -y && sudo apt-get install -y dpkg-dev rpm ffmpeg
 
       - name: Build release binaries
         run: cargo build --release
@@ -48,8 +90,17 @@ jobs:
       - name: Build deb package
         run: cargo run --release --bin package_deb
 
+      - name: Build rpm package
+        run: cargo run --release --bin package_rpm
+
       - name: Upload deb package
         uses: actions/upload-artifact@v7
         with:
           name: deb-package
           path: target/deb/*.deb
+
+      - name: Upload rpm package
+        uses: actions/upload-artifact@v7
+        with:
+          name: rpm-package
+          path: target/rpm/*.rpm

@@ -22,5 +22,9 @@ name = "package_deb"
 path = "src/bin/package_deb.rs"
 
 [[bin]]
+name = "package_rpm"
+path = "src/bin/package_rpm.rs"
+
+[[bin]]
 name = "status_server"
 path = "src/bin/status_server.rs"

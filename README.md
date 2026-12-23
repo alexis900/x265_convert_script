@@ -6,7 +6,7 @@ Herramienta escrita en Rust para convertir vídeos a H.265 (HEVC) o cambiar su c
 
 - `ffmpeg` y `ffprobe`
 - `curl` para comprobar/descargar actualizaciones y enviar notificaciones HTTP
-- Para empaquetar un `.deb`: `dpkg-deb`
+- Para empaquetar un `.deb`: `dpkg-deb`; para un `.rpm`: `rpmbuild` (Fedora/RHEL).
 - `xattr` del sistema ya no es necesario: los atributos extendidos se implementan en Rust.
 
 ## Compilación
@@ -21,6 +21,7 @@ Binarios:
 - `target/release/check_x265`
 - `target/release/status_server` (web de estado)
 - `target/release/package_deb` (empaquetado `.deb`)
+- `target/release/package_rpm` (empaquetado `.rpm`)
 
 ## Uso rápido
 
@@ -44,7 +45,7 @@ target/release/status_server --bind 0.0.0.0:8099 --watch-dir /ruta/a/videos
 target/release/convert_x265 --version
 ```
 
-Todos los binarios aceptan `--help`/`-h` con ejemplos de uso (`check_x265`, `status_server` y `package_deb` incluidos).
+Todos los binarios aceptan `--help`/`-h` con ejemplos de uso (`check_x265`, `status_server`, `package_deb` y `package_rpm` incluidos).
 
 ## Opciones de `convert_x265`
 
@@ -77,8 +78,10 @@ Variables principales:
 
 - `ACTUAL_DIR`, `OUTPUT_DIR`, `OUTPUT_EXTENSION`.
 - `LOG_FILE`, `FFMPEG_LOG_FILE`, `REMAINING_LOG`.
-- `PRESET`, `CRF`, `VIDEO_CODEC`, `AUDIO_CODEC`, `AUDIO_BITRATE`, `SUBTITLE_CODEC`, `PIX_FMT`, `TUNE`, `EXTRA_OPTS`, `QUALITY_ARGS`.
+- `PRESET`, `CRF`, `VIDEO_CODEC`, `AUDIO_CODEC`, `AUDIO_BITRATE`, `AUDIO_ORDER`, `SUBTITLE_CODEC`, `PIX_FMT`, `TUNE`, `EXTRA_OPTS`, `QUALITY_ARGS`.
 - `MKV_OPTIONS`, `MP4_OPTIONS`, … opciones ffmpeg específicas por extensión de salida.
+- `AUDIO_ORDER="spa,eng"`: pone primero las pistas de audio de esos idiomas (el resto conserva su orden).
+- `AUDIO_EXCLUDE_LATIN="true"` (por defecto): excluye pistas de audio Español Latino (por etiqueta `es-419` o título con «Latino»/«Latam»/«Latin America»); si solo queda esa pista, la conserva.
 - `SUBTITLE_INCLUDE_LANGS`, `SUBTITLE_EXCLUDE_LANGS`.
 - `MIN_FILE_SIZE_MB`, `MAX_FILE_SIZE_MB`, `MAX_FILE_AGE`, `INCLUDE_EXTENSIONS`.
 - `MIN_FREE_SPACE_MB` (256 por defecto), `MAX_CPU_PERCENT` (0 = desactivado).
@@ -189,8 +192,8 @@ El workflow `.github/workflows/release.yml` se dispara con tags `v*` (o manualme
 
 - ejecuta `fmt`, `clippy` y tests;
 - compila `convert_x265`, `check_x265` y `status_server`;
-- genera el `.deb`;
-- publica binarios, `.deb`, `SHA256SUMS` y un manifiesto `version` con `UPDATE_URL`/`UPDATE_SHA256` en GitHub Releases para el auto-update.
+- genera el `.deb` y el `.rpm`;
+- publica binarios, `.deb`, `.rpm`, `SHA256SUMS` y un manifiesto `version` con `UPDATE_URL`/`UPDATE_SHA256` en GitHub Releases para el auto-update.
 
 Para publicar una versión: `git tag v0.1.0 && git push origin v0.1.0`.
 
@@ -261,18 +264,45 @@ El handler procesa el evento `Download` (importación completada), ignora `Test`
 
 ## Web de estado
 
-`status_server` expone una web multipágina embebida en Rust puro (sin Node ni Deno):
+El frontend se construye con **React 19 + Vite + NeoUI** en `web/` (Node 24 en build) y `status_server` (Rust) sirve `web/dist` además de mantener una copia embebida de respaldo en `src/bin/web/`:
+
+La interfaz usa **NeoUI `v0.2.7`** (submódulo `vendor/neoui`, React 19):
+
+```console
+cd vendor/neoui && npx pnpm@11.25.0 install --frozen-lockfile && npx pnpm@11.25.0 build
+cd ../../web && npm ci && npm run build
+```
+
+`status_server` expone:
 
 - Páginas independientes: `/` (cola), `/historial`, `/estadisticas`, `/controles`, `/salud`, `/registros` y `/ajustes`, con navegación común.
 - API JSON: `/status`, `/history`, `/history.csv`, `/logs`, `/stats`, `/health`, `/settings`, `/control/*`, `/retry` y `/hooks/sonarr|radarr`.
+- Internacionalización **español / inglés** con selector persistente, `<html lang>` sincronizado, formatos con `Intl` y auditoría `npm run i18n:audit` en el build.
 - Tiempo real por **SSE** (`GET /events?topics=status|stats|logs|history|health`): las páginas reciben los cambios sin polling y el navegador reconecta automáticamente.
-- Assets estáticos compartidos: `/style.css`, `/common.js`, `/status.js`, `/history.js`, `/stats.js`, `/controls.js`, `/health.js` y `/logs.js`, servidos desde `src/bin/web/` mediante `include_str!`.
+- Assets estáticos compartidos: `/style.css`, `/common.js`, `/status.js`, `/history.js`, `/stats.js`, `/controls.js`, `/health.js`, `/logs.js` y `/upload.js`, servidos desde `web/dist/` (o desde la copia embebida si no existe el build React).
 
 ```console
 status_server --bind 0.0.0.0:8099 --watch-dir /mnt/4TB/Multimedia --converter-log ~/.cache/x265_convert/converter-nvenc.log
 ```
 
 El contador de pendientes comprueba el códec real con `ffprobe` y cachea resultados; la web muestra todos los workers vivos y descarta progresos caducados.
+
+## Empaquetado `.rpm` (Fedora / RHEL)
+
+Requisitos: `rpmbuild` (`dnf install rpm-build`) y `web/dist` construido.
+
+```bash
+cargo build --release
+cargo run --release --bin package_rpm
+```
+
+Genera `target/rpm/x265-convert-script-<version>-<release>.<arch>.rpm`, instala en `/usr/bin` y `/usr/share/x265_convert_script`, y declara dependencia sobre `/usr/bin/ffmpeg` (satisfecha por `ffmpeg-free` en Fedora o `ffmpeg` en RPM Fusion).
+
+Instalación:
+
+```bash
+sudo dnf install ./target/rpm/x265-convert-script-*.rpm
+```
 
 ## Empaquetado `.deb`
 

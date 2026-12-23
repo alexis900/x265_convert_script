@@ -1,0 +1,52 @@
+name: Build RPM Package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-rpm-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build NeoUI from source
+        working-directory: vendor/neoui
+        run: npx --yes pnpm@11.25.0 install --frozen-lockfile && npx --yes pnpm@11.25.0 build
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build React frontend
+        working-directory: web
+        run: npm run build
+
+      - name: Install packaging and ffmpeg deps
+        run: sudo apt-get update && sudo apt-get install -y rpm ffmpeg
+
+      - name: Build release binaries
+        run: cargo build --release
+
+      - name: Create RPM package
+        run: cargo run --release --bin package_rpm
+
+      - name: Upload RPM package
+        uses: actions/upload-artifact@v7
+        with:
+          name: rpm-package
+          path: target/rpm/*.rpm

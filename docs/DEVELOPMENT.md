@@ -4,7 +4,7 @@
 
 - Rust estable (probado con 1.95) y Cargo.
 - `ffmpeg`, `ffprobe` y `curl` para tests de integración y funciones de red.
-- `dpkg-deb` solo si vas a generar el paquete `.deb`.
+- `dpkg-deb` solo si vas a generar el paquete `.deb`; `rpmbuild` solo para el `.rpm`.
 
 ```console
 cargo fmt --all -- --check
@@ -19,6 +19,7 @@ cargo build --release
 - `src/bin/check_x265.rs`: lista pendientes y valida entorno/espacio.
 - `src/bin/status_server.rs` + `status_web.{html,css,js}`: web y API de estado.
 - `src/bin/package_deb.rs`: empaquetado `.deb`.
+- `src/bin/package_rpm.rs`: empaquetado `.rpm` (Fedora/RHEL).
 - `src/args.rs`: parser de argumentos.
 - `src/config.rs` + `src/config_parser.rs`: configuración, perfiles y expansión de variables.
 - `src/conversion.rs`: flujo por archivo, backups, restauración, hooks de plugins e historial.
@@ -39,7 +40,9 @@ cargo build --release
 - `src/maintenance.rs`: limpieza de backups huérfanos, `.old`, temporales y salidas obsoletas; `src/trash.rs`: papelera con retención.
 - `src/integrations.rs`: rescans Sonarr/Radarr, refresh Jellyfin y health de servicios; `src/health.rs`: diagnóstico `/health`.
 - `src/controls.rs` y `src/control_api.rs`: pausa/reanudación, parada, ajustes web y endpoints `/control/*`, `/settings`.
-- `src/web_assets.rs` y `src/bin/web/`: páginas independientes (`status.html`, `historial.html`, `estadisticas.html`, `controles.html`, `salud.html`, `registros.html`, `ajustes.html`) y JS/CSS compartidos embebidos con `include_str!`.
+- `web/src/i18n/`: catálogos `es.ts`/`en.ts`, provider y hook `useI18n` (auditoría en `web/scripts/i18n-audit.mjs`).
+- `web/`: app React 19 + Vite con NeoUI (`vendor/neoui` v0.2.7); compilar NeoUI con pnpm 11 y `npm ci && npm run build` en `web/` para generar `web/dist`. `src/web_dist.rs` sirve ese build y `src/web_assets.rs`/`src/bin/web/` actúan como respaldo embebido.
+- Páginas independientes (`status.html`, `historial.html`, `estadisticas.html`, `controles.html`, `salud.html`, `registros.html`, `ajustes.html`) y JS/CSS compartidos embebidos con `include_str!`.
 - `src/hooks.rs`, `src/http_util.rs`, `src/json.rs`, `src/lock.rs`, `src/status_options.rs`: webhooks Sonarr/Radarr, reintentos, HTTP/JSON mínimo, bloqueo por archivo y opciones de `status_server`.
 - `src/update.rs`, `src/self_update.rs`, `src/sha256.rs`: comprobación, descarga, verificación, instalación y rollback.
 - `src/subtitles.rs`: inspección y filtrado por idioma de subtítulos.
@@ -71,4 +74,4 @@ Los manifiestos `plugins/<nombre>.plugin` son `KEY=value` y pueden sobrescribir 
 
 ## Versión y empaquetado
 
-La versión SemVer vive en `src/version` (y `Cargo.toml`). El paquete `.deb` se construye con `cargo run --release --bin package_deb` tras `cargo build --release`.
+La versión SemVer vive en `src/version` (y `Cargo.toml`). El paquete `.deb` se construye con `cargo run --release --bin package_deb` y el `.rpm` con `cargo run --release --bin package_rpm` tras `cargo build --release`.

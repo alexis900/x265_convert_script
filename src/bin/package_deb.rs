@@ -95,6 +95,10 @@ fn run() -> Result<(), String> {
         &config_dir.join("preferences.conf"),
     )?;
     copy_dir_files(&src_root.join("profiles"), &profiles_dir)?;
+    let web_dist = repo_root.join("web/dist");
+    if web_dist.is_dir() {
+        copy_dir_recursive(&web_dist, &share_base.join("web/dist"))?;
+    }
     copy_file(&repo_root.join("README.md"), &doc_dir.join("README.md"))?;
     let development_doc = repo_root.join("docs/DEVELOPMENT.md");
     if development_doc.is_file() {
@@ -163,6 +167,24 @@ fn assignment(text: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination)
+        .map_err(|error| format!("Could not create {}: {error}", destination.display()))?;
+    let entries = fs::read_dir(source)
+        .map_err(|error| format!("Could not read {}: {error}", source.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("Could not read directory entry: {error}"))?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else if path.is_file() {
+            copy_file(&path, &target)?;
+        }
+    }
+    Ok(())
 }
 
 fn copy_file(source: &Path, destination: &Path) -> Result<(), String> {

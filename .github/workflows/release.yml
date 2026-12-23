@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -20,7 +22,26 @@ jobs:
           components: rustfmt, clippy
 
       - name: Install packaging and ffmpeg deps
-        run: sudo apt-get update -y && sudo apt-get install -y dpkg-dev ffmpeg
+        run: sudo apt-get update -y && sudo apt-get install -y dpkg-dev rpm ffmpeg
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build NeoUI from source
+        working-directory: vendor/neoui
+        run: npx --yes pnpm@11.25.0 install --frozen-lockfile && npx --yes pnpm@11.25.0 build
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build React frontend
+        working-directory: web
+        run: npm run build
 
       - name: Format check
         run: cargo fmt --all -- --check
@@ -37,6 +58,9 @@ jobs:
       - name: Build DEB package
         run: cargo run --release --bin package_deb
 
+      - name: Build RPM package
+        run: cargo run --release --bin package_rpm
+
       - name: Prepare release assets
         run: |
           set -euo pipefail
@@ -45,6 +69,7 @@ jobs:
           mkdir -p dist
           cp target/release/convert_x265 target/release/check_x265 target/release/status_server dist/
           cp target/deb/*.deb dist/
+          cp target/rpm/*.rpm dist/
           VERSION="$(sed -n 's/^VERSION=//p' src/version | head -1 | tr -d '\"')"
           CHANNEL="$(sed -n 's/^CHANNEL=//p' src/version | head -1 | tr -d '\"')"
           BINARY_SHA="$(sha256sum dist/convert_x265 | awk '{print $1}')"
@@ -54,7 +79,7 @@ jobs:
           UPDATE_URL=https://github.com/alexis900/x265_convert_script/releases/download/${TAG}/convert_x265
           UPDATE_SHA256=${BINARY_SHA}
           EOF
-          (cd dist && sha256sum convert_x265 check_x265 status_server *.deb version > SHA256SUMS)
+          (cd dist && sha256sum convert_x265 check_x265 status_server *.deb *.rpm version > SHA256SUMS)
           cat dist/SHA256SUMS
 
       - name: Upload workflow artifacts
