@@ -2,11 +2,27 @@
 
 # This script contains utility functions for the x265 convert script.
 
+resolve_xattr_bin() {
+    if command -v xattr &>/dev/null; then
+        command -v xattr
+        return 0
+    fi
+
+    local rust_bin="${SHARE_PATH:-}/tools/xattr-rs/target/release/xattr"
+    if [[ -n "${SHARE_PATH:-}" && -x "$rust_bin" ]]; then
+        echo "$rust_bin"
+        return 0
+    fi
+
+    return 1
+}
+
 check_xattr() {
     local file="$1"
     local attr="$2"
-    if command -v xattr &>/dev/null; then
-        xattr -p "$attr" "$file" 2>/dev/null
+    local xattr_bin
+    if xattr_bin="$(resolve_xattr_bin)"; then
+        "$xattr_bin" -p "$attr" "$file" 2>/dev/null
     else
         log "ERROR" "xattr is not available on this system" "${LOG_FILE}"
         return 2
@@ -24,14 +40,15 @@ check_xattr_larger() {
 mark_xattr() {
     local file="$1"
     local attr="$2"
+    local xattr_bin
 
     if [[ ! -f "$file" ]]; then
         log "ERROR" "File does not exist: $file" "${LOG_FILE}"
         return 1
     fi
 
-    if command -v xattr &>/dev/null; then
-        xattr -w "$attr" true "$file"
+    if xattr_bin="$(resolve_xattr_bin)"; then
+        "$xattr_bin" -w "$attr" true "$file"
     else
         log "ERROR" "xattr is not available on this system" "${LOG_FILE}"
         return 1
@@ -47,14 +64,15 @@ mark_xattr_larger() {
 clear_xattr() {
     local file="$1"
     local attr="$2"
+    local xattr_bin
 
     if [[ ! -f "$file" ]]; then
         log "ERROR" "File does not exist: $file" "${LOG_FILE}"
         return 1
     fi
 
-    if command -v xattr &>/dev/null; then
-        xattr -d "$attr" "$file" 2>/dev/null
+    if xattr_bin="$(resolve_xattr_bin)"; then
+        "$xattr_bin" -d "$attr" "$file" 2>/dev/null
     else
         log "ERROR" "xattr is not available on this system" "${LOG_FILE}"
         return 1

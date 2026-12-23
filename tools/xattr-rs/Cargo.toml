@@ -1,0 +1,12 @@
+[package]
+name = "xattr-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Minimal Rust implementation of the xattr CLI used by x265_convert_script"
+license = "MIT"
+
+[[bin]]
+name = "xattr"
+path = "src/main.rs"
+
+[dependencies]
