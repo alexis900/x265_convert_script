@@ -37,6 +37,10 @@ const $ = (id) => document.getElementById(id);
     function renderStats(d) {
       $("statOk").textContent = String(d.ok ?? 0);
       $("statFail").textContent = (d.failed ?? 0) + " fallidos";
+      $("statContainer").textContent = String(d.container ?? 0);
+      $("statContainerSize").textContent = Number(d.container_bytes || 0) > 0
+        ? formatSize(d.container_bytes) + " sin recodificar"
+        : "—";
       $("statInput").textContent = formatSize(d.input_bytes);
       $("statOutput").textContent = "Final: " + formatSize(d.output_bytes);
       $("statSaved").textContent = formatSize(d.saved_bytes);
@@ -256,20 +260,25 @@ const $ = (id) => document.getElementById(id);
         const row = document.createElement("div");
         row.className = "history-item";
         const ok = item.status === "ok";
+        const container = item.status === "container";
+        const success = ok || container;
         const filename = String(item.input || item.output || "").split("/").pop() || "—";
         const name = item.title || filename;
         const date = item.timestamp ? new Date(item.timestamp * 1000).toLocaleString("es-ES") : "";
         row.innerHTML =
-          '<div class="icon">' + (ok ? "✅" : "❌") + "</div>" +
+          '<div class="icon">' + (container ? "📦" : (ok ? "✅" : "❌")) + "</div>" +
           '<div><div class="name"></div><div class="meta"></div></div>' +
           '<div class="size"></div>';
         row.querySelector(".name").textContent = name;
         const episode = item.subtitle ? " · " + item.subtitle : "";
+        const label = container ? "Contenedor convertido" : (ok ? "Completado" : "Fallido");
         row.querySelector(".meta").textContent =
-          (ok ? "Completado" : "Fallido") + episode + " · " + formatElapsed(item.elapsed_secs) +
+          label + episode + " · " + formatElapsed(item.elapsed_secs) +
           (date ? " · " + date : "");
         const size = row.querySelector(".size");
-        if (Number(item.input_size || 0) > 0) {
+        if (container) {
+          size.remove();
+        } else if (Number(item.input_size || 0) > 0) {
           const saved = Math.round((1 - Number(item.output_size || 0) / Number(item.input_size)) * 100);
           size.innerHTML = formatSize(item.input_size) + " → " + formatSize(item.output_size) +
             "<small>" + (saved >= 0 ? "-" : "+") + Math.abs(saved) + "%</small>";

@@ -325,6 +325,98 @@ fn subtitle_language_filter_keeps_selected_track() {
 }
 
 #[test]
+fn preserves_all_audio_subtitles_and_attachments() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = Home::new();
+    let eng = home.root.join("eng.srt");
+    let spa = home.root.join("spa.srt");
+    let attachment = home.root.join("font.txt");
+    let body = "1\n00:00:00,000 --> 00:00:00,500\nHello\n";
+    fs::write(&eng, body).unwrap();
+    fs::write(&spa, body).unwrap();
+    fs::write(&attachment, "font-data").unwrap();
+    let input = home.media.join("multi.h264.mkv");
+    run_ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=160x120:rate=10:duration=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=880:duration=1",
+        "-i",
+        eng.to_str().unwrap(),
+        "-i",
+        spa.to_str().unwrap(),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-map",
+        "2:a:0",
+        "-map",
+        "3:0",
+        "-map",
+        "4:0",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "10",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-c:s",
+        "srt",
+        "-metadata:s:a:0",
+        "language=eng",
+        "-metadata:s:a:1",
+        "language=spa",
+        "-metadata:s:s:0",
+        "language=eng",
+        "-metadata:s:s:1",
+        "language=spa",
+        "-attach",
+        attachment.to_str().unwrap(),
+        "-metadata:s:t",
+        "mimetype=text/plain",
+        input.to_str().unwrap(),
+    ]);
+    let output = home.convert(&["--input", input.to_str().unwrap()]);
+    assert_ok(&output);
+    let converted = home.media.join("multi.x265.mkv");
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&converted)
+        .output()
+        .unwrap();
+    let types: Vec<String> = String::from_utf8_lossy(&probe.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(types.iter().filter(|t| *t == "video").count(), 1);
+    assert_eq!(types.iter().filter(|t| *t == "audio").count(), 2);
+    assert_eq!(types.iter().filter(|t| *t == "subtitle").count(), 2);
+    assert_eq!(types.iter().filter(|t| *t == "attachment").count(), 1);
+}
+
+#[test]
 fn completion_notification_is_posted_to_webhook() {
     if !ffmpeg_available() || Command::new("curl").arg("--version").output().is_err() {
         return;

@@ -422,7 +422,12 @@ fn walk_count(dir: &Path, queue: &mut QueueInfo, exclude: Option<&Path>) -> std:
                 continue;
             }
             let parts: Vec<&str> = name.rsplitn(3, '.').collect();
-            if parts.len() == 3 && matches!(parts[1], "x265" | "h265" | "x264") {
+            let ext = path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if parts.len() == 3 && matches!(parts[1], "x265" | "h265" | "x264") && ext == "mkv" {
                 if parts[1] != "x264" {
                     queue.done += 1;
                 }

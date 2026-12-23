@@ -62,6 +62,14 @@ fn strip_codec_suffix(name: &str) -> String {
 }
 
 /// Process one input file: validate, adapt quality, convert/remux and record history.
+/// Result of processing one file, including the real output path and operation kind.
+#[derive(Debug, Clone)]
+pub struct ProcessedFile {
+    pub output: PathBuf,
+    pub changed: bool,
+    pub container_only: bool,
+}
+
 pub fn process_file(file: &Path, cfg: &Config, plugins: &mut PluginManager) -> Result<(), String> {
     if !file.is_file() {
         let message = format!("File does not exist: {}", file.display());
@@ -148,33 +156,42 @@ pub fn process_file(file: &Path, cfg: &Config, plugins: &mut PluginManager) -> R
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("");
-    let result: Result<bool, String> =
+    let result: Result<ProcessedFile, String> =
         if codec == "hevc" && extension != cfg.output_extension_no_dot() {
-            remux_video(file, &new_path, cfg)
+            remux_video(file, &new_path, cfg).map(|changed| ProcessedFile {
+                output: new_path.clone(),
+                changed,
+                container_only: true,
+            })
         } else {
             convert_to_h265_or_change_container(file, new_path.clone(), &codec, cfg)
         };
     match result {
-        Ok(true) => {
-            let output_size = std::fs::metadata(&new_path)
+        Ok(processed) if processed.changed => {
+            let output_size = std::fs::metadata(&processed.output)
                 .map(|metadata| metadata.len())
                 .unwrap_or(0);
+            let status = if processed.container_only {
+                "container"
+            } else {
+                "ok"
+            };
             let history_entry = history::HistoryEntry::new(
-                "ok",
+                status,
                 started.elapsed().as_secs(),
                 input_size,
                 output_size,
                 file,
-                &new_path,
+                &processed.output,
             );
             if let Err(error) = history::record(&cfg.log_file, &history_entry) {
                 logging::warning(format!("Could not record conversion history: {error}"));
             }
-            plugins.after_convert(file, &new_path, true);
+            plugins.after_convert(file, &processed.output, true);
             crate::progress::clear_progress(cfg);
             Ok(())
         }
-        Ok(false) => {
+        Ok(_) => {
             crate::progress::clear_progress(cfg);
             Ok(())
         }
@@ -237,7 +254,8 @@ fn restore_backup(input: &Path, cfg: &Config) {
 /// Remux an HEVC stream into the configured container with backup/restore.
 pub fn remux_video(input: &Path, output: &Path, cfg: &Config) -> Result<bool, String> {
     logging::info(format!(
-        "Remuxing HEVC file: {} -> {}",
+        "Remuxing file into {}: {} -> {}",
+        cfg.output_extension_no_dot(),
         input.display(),
         output.display()
     ));
@@ -303,7 +321,7 @@ pub fn convert_to_h265_or_change_container(
     mut output: PathBuf,
     codec: &str,
     cfg: &Config,
-) -> Result<bool, String> {
+) -> Result<ProcessedFile, String> {
     let mut selected_codec = if cfg.video_codec.is_empty() {
         "libx265".to_string()
     } else {
@@ -351,6 +369,26 @@ pub fn convert_to_h265_or_change_container(
     crate::progress::set_estimate(cfg, input, original_size, estimated_size);
 
     if codec == "h264" && estimated_size >= original_size {
+        let input_extension = input
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if input_extension != cfg.output_extension_no_dot().to_ascii_lowercase() {
+            logging::info(format!(
+                "H.265 would not be smaller; changing container of {} to {}",
+                input.display(),
+                cfg.output_extension_no_dot()
+            ));
+            let remux_output = get_output_path(input, "x264", cfg)?;
+            remux_video(input, &remux_output, cfg)?;
+            let _ = xattrs::mark_xattr_larger(&remux_output);
+            return Ok(ProcessedFile {
+                output: remux_output,
+                changed: true,
+                container_only: true,
+            });
+        }
         logging::info(format!(
             "Skipping {}: estimated H265 size ({estimated_size} bytes) is not smaller than original ({original_size} bytes)",
             input.display()
@@ -362,7 +400,11 @@ pub fn convert_to_h265_or_change_container(
                 input.display()
             ));
         }
-        return Ok(false);
+        return Ok(ProcessedFile {
+            output,
+            changed: false,
+            container_only: false,
+        });
     }
 
     if estimated_size > original_size && codec != "h264" {
@@ -433,7 +475,11 @@ pub fn convert_to_h265_or_change_container(
             ));
         }
     }
-    Ok(true)
+    Ok(ProcessedFile {
+        output,
+        changed: true,
+        container_only: false,
+    })
 }
 
 #[cfg(test)]

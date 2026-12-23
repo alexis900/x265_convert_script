@@ -75,8 +75,35 @@ pub fn has_video_magic(path: &Path) -> bool {
 
 /// Return true for generated .x265/.h265/.x264 outputs.
 pub fn is_generated_output(file_name: &str) -> bool {
+    generated_suffix(file_name).is_some()
+}
+
+fn generated_suffix(file_name: &str) -> Option<&str> {
     let parts: Vec<&str> = file_name.rsplitn(3, '.').collect();
-    parts.len() == 3 && GENERATED_CODEC_TOKENS.contains(&parts[1])
+    if parts.len() == 3 && GENERATED_CODEC_TOKENS.contains(&parts[1]) {
+        Some(parts[1])
+    } else {
+        None
+    }
+}
+
+/// Only skip generated files when their container matches the configured output.
+/// A legacy `.x264.mp4` with MKV output still needs its container changed.
+pub fn should_skip_generated(file_name: &str, output_extension: &str) -> bool {
+    let Some(suffix) = generated_suffix(file_name) else {
+        return false;
+    };
+    let _ = suffix;
+    let extension = file_name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .unwrap_or("")
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    extension
+        == output_extension
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
 }
 
 /// Recursively find pending files applying xattrs, size/age/extension filters and codec checks.
@@ -91,7 +118,7 @@ pub fn find_pending_files(actual_dir: &Path, cfg: &Config) -> Result<Vec<PathBuf
         let Some(file_name) = file.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if is_generated_output(file_name) {
+        if should_skip_generated(file_name, output_extension) {
             continue;
         }
         if xattrs::check_xattr_skip(&file) || xattrs::check_xattr_larger(&file) {
@@ -390,6 +417,14 @@ mod tests {
         assert!(!is_generated_output("sample.h264.mkv"));
         assert!(!is_generated_output("sample.mkv"));
         assert!(!is_generated_output("x265.mkv"));
+    }
+
+    #[test]
+    fn skips_generated_only_for_configured_container() {
+        assert!(should_skip_generated("sample.x265.mkv", "mkv"));
+        assert!(should_skip_generated("sample.x264.MKV", ".mkv"));
+        assert!(!should_skip_generated("sample.x264.mp4", "mkv"));
+        assert!(!should_skip_generated("sample.h264.mkv", "mkv"));
     }
 
     #[test]

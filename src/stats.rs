@@ -10,6 +10,8 @@ use std::process::Command;
 /// Aggregated conversion counts, sizes, durations and savings.
 pub struct HistorySummary {
     pub ok: u64,
+    pub container: u64,
+    pub container_bytes: u64,
     pub failed: u64,
     pub input_bytes: u64,
     pub output_bytes: u64,
@@ -57,18 +59,27 @@ pub struct CpuMetrics {
     pub percent: f64,
 }
 
+/// A conversion counts in statistics only if it succeeded and produced output.
+/// Container-only remuxes ("container") and failed/zero-output entries are excluded.
+fn counts_in_stats(entry: &history::HistoryEntry) -> bool {
+    entry.status == "ok" && entry.output_size > 0
+}
+
 /// Aggregate history entries into overall totals and savings.
 pub fn summarize(entries: &[history::HistoryEntry]) -> HistorySummary {
     let mut summary = HistorySummary::default();
     for entry in entries {
-        if entry.status == "ok" {
+        if counts_in_stats(entry) {
             summary.ok += 1;
             summary.input_bytes = summary.input_bytes.saturating_add(entry.input_size);
             summary.output_bytes = summary.output_bytes.saturating_add(entry.output_size);
             summary.total_elapsed_secs = summary
                 .total_elapsed_secs
                 .saturating_add(entry.elapsed_secs);
-        } else {
+        } else if entry.status == "container" {
+            summary.container += 1;
+            summary.container_bytes = summary.container_bytes.saturating_add(entry.output_size);
+        } else if entry.status == "failed" {
             summary.failed += 1;
         }
     }
@@ -86,7 +97,7 @@ pub fn summarize(entries: &[history::HistoryEntry]) -> HistorySummary {
 /// Group successful conversions and savings by series/movie title.
 pub fn summarize_by_title(entries: &[history::HistoryEntry]) -> Vec<TitleSummary> {
     let mut grouped: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
-    for entry in entries.iter().filter(|entry| entry.status == "ok") {
+    for entry in entries.iter().filter(|entry| counts_in_stats(entry)) {
         let (title, _) = history::display_title_for_path(&entry.input);
         if title.is_empty() {
             continue;
@@ -128,7 +139,7 @@ pub fn summarize_by_title(entries: &[history::HistoryEntry]) -> Vec<TitleSummary
 pub fn cumulative_savings(entries: &[history::HistoryEntry]) -> Vec<(u64, u64)> {
     let mut successful: Vec<&history::HistoryEntry> = entries
         .iter()
-        .filter(|entry| entry.status == "ok")
+        .filter(|entry| counts_in_stats(entry))
         .collect();
     successful.sort_by_key(|entry| entry.timestamp);
     let mut cumulative: i128 = 0;
@@ -210,8 +221,10 @@ pub fn build_stats_json(status_file: &Path) -> String {
         .collect();
 
     format!(
-        "{{\"ok\":{ok},\"failed\":{failed},\"input_bytes\":{input},\"output_bytes\":{output},\"saved_bytes\":{saved},\"saved_percent\":{saved_pct:.1},\"total_elapsed_secs\":{total_time},\"avg_elapsed_secs\":{avg_time},\"gpu\":{{\"util_percent\":{gpu_util:.1},\"memory_used_mb\":{gpu_used:.0},\"memory_total_mb\":{gpu_total:.0},\"temperature_c\":{gpu_temp:.0},\"fan_percent\":{gpu_fan:.0}}},\"cpu\":{{\"load1\":{load:.2},\"cores\":{cores},\"percent\":{cpu_pct:.1}}},\"disk\":{{\"path\":\"{disk_path}\",\"total_bytes\":{disk_total},\"free_bytes\":{disk_free},\"used_percent\":{disk_used:.1}}},\"by_title\":[{titles}],\"cumulative_saved\":[{cumulative}]}}",
+        "{{\"ok\":{ok},\"container\":{container},\"container_bytes\":{container_bytes},\"failed\":{failed},\"input_bytes\":{input},\"output_bytes\":{output},\"saved_bytes\":{saved},\"saved_percent\":{saved_pct:.1},\"total_elapsed_secs\":{total_time},\"avg_elapsed_secs\":{avg_time},\"gpu\":{{\"util_percent\":{gpu_util:.1},\"memory_used_mb\":{gpu_used:.0},\"memory_total_mb\":{gpu_total:.0},\"temperature_c\":{gpu_temp:.0},\"fan_percent\":{gpu_fan:.0}}},\"cpu\":{{\"load1\":{load:.2},\"cores\":{cores},\"percent\":{cpu_pct:.1}}},\"disk\":{{\"path\":\"{disk_path}\",\"total_bytes\":{disk_total},\"free_bytes\":{disk_free},\"used_percent\":{disk_used:.1}}},\"by_title\":[{titles}],\"cumulative_saved\":[{cumulative}]}}",
         ok = summary.ok,
+        container = summary.container,
+        container_bytes = summary.container_bytes,
         failed = summary.failed,
         input = summary.input_bytes,
         output = summary.output_bytes,
@@ -331,6 +344,25 @@ mod tests {
         assert_eq!(summary.saved_bytes, 850);
         assert_eq!(summary.avg_elapsed_secs, 15);
         assert!((summary.saved_percent - 56.666).abs() < 0.1);
+    }
+
+    #[test]
+    fn excludes_container_and_zero_output_entries_from_stats() {
+        let entries = vec![
+            entry("ok", 1000, 400, 10),
+            entry("container", 2000, 2000, 2),
+            entry("ok", 5000, 0, 1),
+            entry("failed", 300, 0, 5),
+        ];
+        let summary = summarize(&entries);
+        assert_eq!(summary.ok, 1);
+        assert_eq!(summary.container, 1);
+        assert_eq!(summary.container_bytes, 2000);
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.input_bytes, 1000);
+        assert_eq!(summary.output_bytes, 400);
+        assert_eq!(summary.saved_bytes, 600);
+        assert!(summary.saved_percent < 100.0);
     }
 
     #[test]

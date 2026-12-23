@@ -304,6 +304,7 @@ pub fn video_convert(
 
     args.extend(["-c:v".into(), video_codec.into()]);
     append_video_quality_args(&mut args, cfg, video_codec);
+    args.extend(["-map".into(), "0:t?".into(), "-c:t".into(), "copy".into()]);
     if !cfg.tune.is_empty() && cfg.quality_args.is_empty() {
         args.extend(["-tune".into(), cfg.tune.clone().into()]);
     }
